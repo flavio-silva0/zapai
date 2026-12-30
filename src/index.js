@@ -1302,6 +1302,7 @@ app.get(["/health/ready", "/api/health/ready"], async (_req, res) => {
       if (storage.some(result => result.error)) {
         return res.status(503).json({ ready: false, database: "connected", whatsappQueue: "unavailable" });
       }
+      return res.json({ ready: true, database: "connected", whatsappQueue: "ready" });
     }
     res.json({ ready: true, database: "connected" });
   } catch (err) {
