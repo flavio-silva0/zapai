@@ -1458,7 +1458,7 @@ app.get("/api/stats", requireAuth, async (req, res) => {
     .order("created_at", { ascending: false })
     .limit(500);
   let tenantInfoQuery = tenantId
-    ? supabase.from("tenants").select("id, nome, clinic_phone, plan, status, trial_ends_at, max_leads, is_ai_active").eq("id", tenantId)
+    ? supabase.from("tenants").select("id, nome, clinic_phone, phone_number_id, plan, status, trial_ends_at, max_leads, is_ai_active").eq("id", tenantId)
     : null;
 
   if (tenantId) {
@@ -1523,7 +1523,8 @@ app.get("/api/stats", requireAuth, async (req, res) => {
     .sort((a, b) => b.count - a.count)
     .map(({ label, count }) => ({ label, count }));
 
-  const numeroConectado = tenantInfo?.clinic_phone || "Cloud API";
+  const whatsappConnected = Boolean(tenantInfo?.phone_number_id);
+  const numeroConectado = whatsappConnected ? (tenantInfo?.clinic_phone || "Cloud API") : null;
   const usage = tenantInfo ? buildTenantUsageSummary(tenantInfo, totalLeads) : null;
 
   res.json({
@@ -1539,7 +1540,8 @@ app.get("/api/stats", requireAuth, async (req, res) => {
     periodMensagens: filteredMessages.length,
     topQuestions,
     clinica: tenantInfo?.nome || null,
-    whatsappStatus: "api_meta",
+    whatsappConnected,
+    whatsappStatus: whatsappConnected ? "connected" : "pending",
     zapaiNumero: numeroConectado,
     whatsappNumero: numeroConectado,
     sofiaNumero: numeroConectado,

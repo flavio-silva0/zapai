@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, useContext } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
+import { AuthContext } from "../context/AuthContext";
 import ContactMemory from "../components/ContactMemory";
 import {
   ArrowLeft, ExternalLink, Phone, Copy, Check, Bot,
@@ -67,6 +68,7 @@ const STAGES = [
 ];
 
 export default function ContactHubSpot({ contactId: propContactId, onBack: propOnBack }) {
+  const { tenant } = useContext(AuthContext);
   const params = useParams();
   const navigate = useNavigate();
   const contactId = propContactId || params.id;
@@ -173,7 +175,7 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
         const savedInsights = mem.ai_insights;
         const hasCompleteAnalysis = savedInsights?.schema_version === 2 && savedInsights?.source === "ai";
         setAiInsights(hasCompleteAnalysis ? savedInsights : null);
-        if (forceInsights || !hasCompleteAnalysis) {
+        if (forceInsights || (!hasCompleteAnalysis && ((mData && mData.length > 0) || Boolean(mem.conversation_facts || mem.summary)))) {
           fetchAiInsights();
         }
       } catch (err) {
@@ -974,7 +976,11 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
                   </div>
 
                   <p className="text-sm leading-relaxed text-[var(--text-primary)] font-medium whitespace-pre-line">
-                    {aiInsights?.summary || (analyzingAi ? "Gerando resumo com o histórico e a memória do cliente..." : "Nenhum resumo disponível. Clique em Reanalisar para tentar novamente.")}
+                    {aiInsights?.summary || (analyzingAi
+                      ? "Gerando resumo com o histórico e a memória do cliente..."
+                      : messages.length === 0
+                        ? "Nenhuma conversa registrada ainda para este contato. Assim que houver mensagens ou memória registrada, a IA poderá gerar os insights."
+                        : "Nenhum resumo disponível. Clique em Reanalisar para tentar novamente.")}
                   </p>
                   {aiInsights?.generation_notice && <p role="status" className="text-xs text-[var(--text-muted)] mt-3">{aiInsights.generation_notice}</p>}
                   {insightsError && <p role="alert" className="text-xs text-amber-600 mt-3">{insightsError}</p>}
@@ -1282,36 +1288,49 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
           <div className="lg:col-span-3 min-w-0 flex flex-col gap-5">
 
             {/* Bloco 1: Conexão Oficial WhatsApp */}
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-5 shadow-xs">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] pb-3 mb-3 border-b border-[var(--border-subtle)] flex items-center gap-1.5">
-                <ShieldCheck size={14} className="text-emerald-500" />
-                Canal & Integração
-              </h3>
+            {(() => {
+              const waPhoneId = patient.tenants?.phone_number_id || tenant?.phone_number_id;
+              const waConnected = Boolean(waPhoneId);
+              return (
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-5 shadow-xs">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] pb-3 mb-3 border-b border-[var(--border-subtle)] flex items-center gap-1.5">
+                    <ShieldCheck size={14} className={waConnected ? "text-emerald-500" : "text-amber-500"} />
+                    Canal & Integração
+                  </h3>
 
-              <div className="space-y-3 text-xs">
-                <div>
-                  <span className="text-[11px] text-[var(--text-muted)] block">Provedor</span>
-                  <span className="font-semibold text-[var(--text-primary)]">Meta Cloud API v20.0</span>
-                </div>
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <span className="text-[11px] text-[var(--text-muted)] block">Provedor</span>
+                      <span className="font-semibold text-[var(--text-primary)]">Meta Cloud API v20.0</span>
+                    </div>
 
-                <div>
-                  <span className="text-[11px] text-[var(--text-muted)] block">Organização / Tenant</span>
-                  <span className="font-semibold text-[var(--text-primary)]">{patient.tenants?.nome || "Empresa Principal"}</span>
-                </div>
+                    <div>
+                      <span className="text-[11px] text-[var(--text-muted)] block">Organização / Tenant</span>
+                      <span className="font-semibold text-[var(--text-primary)]">{patient.tenants?.nome || tenant?.nome || "Empresa Principal"}</span>
+                    </div>
 
-                <div>
-                  <span className="text-[11px] text-[var(--text-muted)] block">Phone Number ID</span>
-                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                    {patient.tenants?.phone_number_id || "Oficial Conectado"}
-                  </span>
-                </div>
+                    <div>
+                      <span className="text-[11px] text-[var(--text-muted)] block">Phone Number ID</span>
+                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {waConnected ? waPhoneId : "Pendente de configuração"}
+                      </span>
+                    </div>
 
-                <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Webhook & API Operacionais
+                    {waConnected ? (
+                      <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[11px] font-semibold flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        Webhook & API Operacionais
+                      </div>
+                    ) : (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-[11px] font-semibold flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full bg-amber-500" />
+                        Aguardando conexão em Canais
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Bloco 2: Estatísticas de Engajamento */}
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-5 shadow-xs">

@@ -22,14 +22,22 @@ export default function Layout() {
   const clinica  = isSuperAdmin ? "Sistema Master" : (tenant?.nome || user?.nome || "Painel");
 
   const [whatsappNumero, setWhatsappNumero] = useState(null);
+  const [whatsappConnected, setWhatsappConnected] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [headerSearch, setHeaderSearch] = useState("");
+
+  useEffect(() => {
+    document.title = "ZapAI — Painel de Atendimento";
+  }, []);
 
   useEffect(() => {
     apiFetch("/api/stats")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d) setWhatsappNumero(d.whatsappNumero ?? d.zapaiNumero ?? null);
+        if (d) {
+          setWhatsappConnected(Boolean(d.whatsappConnected));
+          setWhatsappNumero(d.whatsappNumero ?? d.zapaiNumero ?? null);
+        }
       })
       .catch(() => {});
   }, []);
@@ -66,14 +74,17 @@ export default function Layout() {
     }
   ];
 
-  const isConnected = Boolean(tenant?.phone_number_id || tenant?.clinic_phone || whatsappNumero);
-  const phoneDisplay = tenant?.clinic_phone
-    ? `+${tenant.clinic_phone}`
-    : whatsappNumero
-    ? `+${whatsappNumero}`
-    : tenant?.phone_number_id
-    ? "Número configurado"
-    : "Não conectado";
+  const isConnected = Boolean(tenant?.phone_number_id || whatsappConnected);
+  const normalizedWhatsappNumero = whatsappNumero && !/^cloud api$/i.test(String(whatsappNumero).trim())
+    ? whatsappNumero
+    : null;
+  const phoneDisplay = !isConnected
+    ? "Não conectado"
+    : tenant?.clinic_phone
+      ? `+${String(tenant.clinic_phone).replace(/^\+/, "")}`
+      : normalizedWhatsappNumero
+        ? `+${String(normalizedWhatsappNumero).replace(/^\+/, "")}`
+        : "Cloud API conectada";
 
   const handleHeaderSearchSubmit = (e) => {
     e.preventDefault();
