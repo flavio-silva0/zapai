@@ -19,6 +19,7 @@ const express = require("express");
 const cors = require("cors");
 const path = require("path");
 const { quotaModel, AI_BLOCK, AI_BLOCK_REASONS } = require("./utils/aiQuota");
+const { createWhatsAppQueue } = require("./utils/whatsappQueue");
 const { recordedInsights, normalizeAiInsights } = require("./utils/contactInsights");
 const { detectPossibleHallucination, detectPromptInjection, wrapUntrustedText } = require("./utils/hallucination");
 const { rateLimit } = require("./middleware/requestProtection");
@@ -665,10 +666,11 @@ async function getHistoricoGemini(patient_id, tenantId = null) {
 
   if (tenantId) query = query.eq("tenant_id", tenantId);
 
-  const { data = [] } = await query
+  const { data = [], error } = await query
     .order("created_at", { ascending: false })
     .limit(HISTORICO_LIMITE * 2);
 
+  if (error) throw new Error("Não foi possível carregar o histórico do contato.");
   return buildGeminiHistoryFromRows(data.reverse(), { limit: HISTORICO_LIMITE });
 }
 
@@ -1963,14 +1965,14 @@ function isRetryableMetaError(error) {
          code === "ETIMEDOUT";
 }
 
-async function enviarMensagemMeta(telefoneDestino, texto, tenant) {
+async function enviarMensagemMeta(telefoneDestino, texto, tenant, { outboxId, singleAttempt = false } = {}) {
   // In test mode, don't call external Meta API — record the message locally
   if (process.env.TEST_MODE === "1" || process.env.TEST_MODE === "true") {
     global.__testState__ = global.__testState__ || { sentMessages: [], geminiCalls: [] };
     const msgObj = { to: telefoneDestino, text: texto, tenant: tenant?.nome || null };
     global.__testState__.sentMessages.push(msgObj);
     console.log(`✅ [META MOCK] (TEST_MODE) Mensagem simulada para ${maskPhone(telefoneDestino)}`);
-    return msgObj;
+    return outboxId ? `wamid.test.${outboxId}` : msgObj;
   }
 
   if (!tenant || !tenant.phone_number_id || !tenant.wa_access_token) {
@@ -1983,13 +1985,14 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant) {
     try {
       const url = `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${tenant.phone_number_id}/messages`;
 
-      await axios.post(
+      const { data } = await axios.post(
         url,
         {
           messaging_product: "whatsapp",
           recipient_type: "individual",
           to: telefoneDestino,
           type: "text",
+          ...(outboxId ? { biz_opaque_callback_data: `zapai:${outboxId}` } : {}),
           text: {
             preview_url: false,
             body: texto,
@@ -2003,6 +2006,11 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant) {
           timeout: 25000,
         }
       );
+      if (outboxId) {
+        const wamid = data?.messages?.[0]?.id;
+        if (typeof wamid === "string" && wamid) return wamid;
+        throw Object.assign(new Error("Aceitação Meta sem confirmação."), { code: "META_ACCEPTANCE_UNKNOWN" });
+      }
 
       console.log(`✅ [META API] Mensagem enviada com sucesso para ${maskPhone(telefoneDestino)} (tentativa ${tentativa}/${MAX_TENTATIVAS_META})`);
       return true;
@@ -2013,6 +2021,16 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant) {
       const isRetryable = isRetryableMetaError(error);
 
       console.warn("[META API] Falha no envio", { tentativa, status, code: Number(metaCode) || undefined });
+      if ((outboxId || singleAttempt) && (!status || status === 408 || status >= 500)) {
+        throw Object.assign(new Error("A Meta ainda não confirmou o envio."), { code: "META_ACCEPTANCE_UNKNOWN" });
+      }
+      if (outboxId && status === 429) {
+        const retryAfter = Number(error.response?.headers?.["retry-after"]);
+        throw Object.assign(new Error("Limite temporário da Meta."), {
+          code: "META_RATE_LIMIT",
+          retrySeconds: Number.isInteger(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 300) : null,
+        });
+      }
 
       if (status === 401 || metaCode === 190) {
         if (tenant.id) {
@@ -2031,7 +2049,7 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant) {
         });
       }
 
-      if (isRetryable && tentativa < MAX_TENTATIVAS_META) {
+      if (!outboxId && !singleAttempt && isRetryable && tentativa < MAX_TENTATIVAS_META) {
         const delayMs = BACKOFF_BASE_META_MS * Math.pow(2, tentativa - 1);
         console.log(`⏳ [META API] Aguardando ${delayMs}ms antes de retentar...`);
         await sleep(delayMs);
@@ -2204,20 +2222,37 @@ app.post(
   if (pErr || !patient) return res.status(404).json({ error: "Contato não encontrado" });
 
   try {
-    await enviarMensagemMeta(patient.telefone, texto.trim(), patient.tenants);
+    const durable = isDurableWhatsAppEnabled();
+    if (durable) {
+      const { data: pause, error } = await supabase.rpc("pause_whatsapp_contact", {
+        p_patient: patient.id, p_tenant: patient.tenant_id,
+      });
+      if (error || !pause || pause === "missing") {
+        return res.status(503).json({ error: "Não foi possível pausar a IA para iniciar o envio." });
+      }
+      emitirEvento("patient_updated", { ...patient, is_ai_active: false }, patient.tenant_id);
+      if (pause === "waiting") {
+        return res.status(409).json({ error: "IA pausada. Aguarde a confirmação do envio automático antes de enviar sua mensagem." });
+      }
+    }
+    await enviarMensagemMeta(patient.telefone, texto.trim(), patient.tenants, { singleAttempt: durable });
     const msg = await saveMessage(patient.id, texto.trim(), "human", patient.tenant_id);
 
-    // Pausa a IA automaticamente quando um operador humano intervém
-    await supabase
-      .from("users_whatsapp")
-      .update({ is_ai_active: false })
-      .eq("id", patient.id)
-      .eq("tenant_id", patient.tenant_id);
-    emitirEvento("patient_updated", { ...patient, is_ai_active: false }, patient.tenant_id);
+    if (!durable) {
+      await supabase.from("users_whatsapp").update({ is_ai_active: false })
+        .eq("id", patient.id).eq("tenant_id", patient.tenant_id);
+      emitirEvento("patient_updated", { ...patient, is_ai_active: false }, patient.tenant_id);
+    }
 
     emitirEvento("new_message", { ...msg, patient_id: patient.id }, patient.tenant_id);
     res.json(msg);
   } catch (err) {
+    if (err.code === "META_ACCEPTANCE_UNKNOWN") {
+      return res.status(502).json({
+        error: "Não foi possível confirmar o envio. Confira a conversa no WhatsApp antes de reenviar.",
+        code: err.code,
+      });
+    }
     if (err.statusCode === 422 || ["META_AUTH_ERROR", "META_WINDOW_24H", "META_NOT_CONFIGURED"].includes(err.code)) {
       return res.status(422).json({ error: err.message, code: err.code });
     }
@@ -2300,6 +2335,7 @@ const debounceTimers = new Map();
 const userPayloadBuffers = new Map();
 const processingUsers = new Set();
 const DEBOUNCE_MS = parseInt(process.env.DEBOUNCE_MS ?? "7500", 10);
+const isDurableWhatsAppEnabled = () => process.env.WHATSAPP_DURABLE_QUEUE === "true";
 const RECENT_TURN_TTL_MS = parseInt(process.env.RECENT_TURN_TTL_MS ?? "25000", 10);
 
 // Validação
@@ -2355,6 +2391,16 @@ app.post(
   console.log("📩 [WEBHOOK] Notificação recebida da Meta.");
   if (!body || !body.object) return res.sendStatus(404);
 
+  if (isDurableWhatsAppEnabled()) {
+    try {
+      await whatsappQueue.acceptWebhook(body, DEBOUNCE_MS);
+      return res.sendStatus(200);
+    } catch {
+      console.error("[WHATSAPP QUEUE] Não foi possível persistir o webhook.");
+      return res.sendStatus(503);
+    }
+  }
+
   // Status handling (WA-004): não sobrescreve status ('received'|'processing'|'answered'|'failed') para não violar CHECK constraint
   for (const entry of (body.entry || [])) {
     for (const change of (entry.changes || [])) {
@@ -2397,302 +2443,212 @@ async function recordAiBlock(messageIds, patient, reason) {
   emitirEvento("ai_quota_reached", { tenantId, patientId: patient.id, reason }, tenantId);
 }
 
+async function prepareWhatsAppTurn(items, patient, tenant, deduplicateRecentText = false) {
+  const { data: latest, error } = await supabase.from("users_whatsapp").select("is_ai_active")
+    .eq("id", patient.id).eq("tenant_id", tenant.id).maybeSingle();
+  if (error) throw new Error("Não foi possível consultar o estado do contato.");
+  if (!latest?.is_ai_active) return { texts: [], status: "answered", reason: "human_takeover" };
+
+  const contextText = items.filter(item => item.textoParaGemini).map(item => "Usuário: " + item.textoParaGemini).join("\n");
+  const mediaKeys = items.map(item => item.mediaKey).filter(Boolean);
+  if (deduplicateRecentText && shouldSkipRecentTurn(patient.id, contextText, mediaKeys)) {
+    return { texts: [], status: "answered", reason: "recent_turn_duplicate" };
+  }
+
+  const startedAt = Date.now();
+  const history = await getHistoricoGemini(patient.id, tenant.id);
+  if (history.at(-1)?.role === "user") history.pop();
+  const historyForMemory = [...history, { role: "user", parts: [{ text: contextText }] }];
+  const payloadObject = {
+    textoUsuario: enrichUserIntentForModel(contextText, history).trim(),
+    ragQuery: items.map(item => item.rawUserText || "").filter(Boolean).join(" ").trim() || contextText.trim(),
+    inlineDatas: items.map(item => item.inlineData).filter(Boolean),
+  };
+
+  function fallback(text, reason) {
+    return { texts: [text], contextText, reason, delay: 0 };
+  }
+
+  let response;
+  try {
+    response = await consultarGeminiDinamicamente(history, payloadObject, tenant, patient.ai_memory);
+  } catch (err) {
+    if (err.quota) return { texts: [], status: "failed", reason: err.code };
+    console.warn("[GEMINI] Falha ao gerar resposta do WhatsApp.");
+    return fallback(SAFE_ERROR_FALLBACK, "gemini_error");
+  }
+  if (response?.possibleHallucination) {
+    return fallback("Desculpe, não tenho essa informação confirmada. Posso verificar com a equipe ou explicar de forma geral?", "hallucination");
+  }
+
+  let finalResult;
+  try {
+    finalResult = await finalizeAssistantResponse({
+      candidateText: response?.text || "", historico: history, tenant, payloadObject,
+      ragContext: response?.ragContext || "", contextText,
+    });
+  } catch (err) {
+    if (err.quota) return { texts: [], status: "failed", reason: err.code };
+    throw err;
+  }
+  logSanitization("model_response_finalized", finalResult.report, { patientId: patient.id, tenantId: tenant.id });
+  const texts = dividirMensagensWhatsApp(finalResult.text, WHATSAPP_MAX_CHARS, WHATSAPP_MAX_MESSAGES, {
+    contextText, fallback: getSafeFallback(contextText),
+  });
+  if (!texts.length) return fallback(getSafeFallback(contextText), "empty_split");
+  return { texts, contextText, reason: "sent", delay: calcularDelayRestante(texts.join("\n\n"), startedAt), historyForMemory };
+}
+
+async function afterWhatsAppReply(patient, tenant, reply) {
+  if (!reply.historyForMemory) return;
+  atualizarMemoriaLongoPrazo(patient, reply.historyForMemory, reply.texts.join("\n\n")).then(merged => {
+    if (merged) patient.ai_memory = merged;
+  }).catch(() => console.warn("[WHATSAPP] Falha ao enriquecer memória."));
+  const { data } = await supabase.from("users_whatsapp").update({ status_kanban: "Em Atendimento" })
+    .eq("id", patient.id).eq("tenant_id", tenant.id).eq("status_kanban", "Novo").select().single();
+  if (data) emitirEvento("patient_updated", hydratePatientKanban(data), tenant.id);
+}
+
 function schedulePatientDebounce(patient, tenant, telefoneUsuario, delayDebounceAtivo) {
   if (isShuttingDown) return;
   clearTimeout(debounceTimers.get(patient.id));
-  const timer = setTimeout(async () => {
+  debounceTimers.set(patient.id, setTimeout(async () => {
     if (isShuttingDown) return;
     processingUsers.add(patient.id);
-    let currentMessageIds = [];
-
+    let messageIds = [];
     try {
-      // Loop para processar todas as mensagens que chegarem durante o processamento
-      while (userPayloadBuffers.has(patient.id) && userPayloadBuffers.get(patient.id).length > 0) {
-        if (isShuttingDown) break;
-        const items = [...userPayloadBuffers.get(patient.id)];
-        userPayloadBuffers.set(patient.id, []); // Esvazia o buffer para a rodada atual
-        const itemMessageIds = items.map((item) => item.messageId).filter(Boolean);
-        const itemMediaKeys = items.map((item) => item.mediaKey).filter(Boolean);
-        currentMessageIds = itemMessageIds;
-        const markItemsStatus = (status, details = {}) => {
-          for (const id of itemMessageIds) {
-            updateIncomingMessageStatus(id, status, details);
-          }
-        };
-
-        const combinedTexto = items
-          .filter((item) => item.textoParaGemini)
-          .map((item) => `Usuário: ${item.textoParaGemini}`)
-          .join("\n");
-        const cleanRagQuery = items
-          .map((item) => item.rawUserText || "")
-          .filter(Boolean)
-          .join(" ")
-          .trim();
-        const combinedInlineDatas = [];
-        for (const item of items) {
-          if (item.inlineData) combinedInlineDatas.push(item.inlineData);
+      while (!isShuttingDown && userPayloadBuffers.get(patient.id)?.length) {
+        const items = userPayloadBuffers.get(patient.id);
+        userPayloadBuffers.set(patient.id, []);
+        messageIds = items.map(item => item.messageId).filter(Boolean);
+        const reply = await prepareWhatsAppTurn(items, patient, tenant, true);
+        if (AI_BLOCK_REASONS.includes(reply.reason)) {
+          await recordAiBlock(messageIds, patient, reply.reason);
+          break;
         }
-
-        // Revalida se o atendimento ainda está ativo para a IA (WA-005)
-        const { data: latestPatient } = await supabase
-          .from("users_whatsapp")
-          .select("is_ai_active")
-          .eq("id", patient.id)
-          .maybeSingle();
-
-        if (latestPatient && latestPatient.is_ai_active === false) {
-          console.log(`⏸️ [HANDOFF] Atendimento humano assumiu o contato ${maskPhone(telefoneUsuario)}. IA cancelada.`);
-          markItemsStatus("answered", { patientId: patient.id, skipped: "human_takeover" });
+        if (!reply.texts.length) {
+          for (const id of messageIds) updateIncomingMessageStatus(id, reply.status, { patientId: patient.id, reason: reply.reason });
           continue;
         }
-
-        const inicioMs = Date.now();
-        const historico = await getHistoricoGemini(patient.id, tenant.id);
-
-        if (shouldSkipRecentTurn(patient.id, combinedTexto, itemMediaKeys)) {
-          console.log(`⏭️  [QUEUE] Turno duplicado recente detectado para usuário ${patient.id}. Ignorando.`);
-          markItemsStatus("answered", { patientId: patient.id, skipped: "recent_turn_duplicate" });
-          continue;
-        }
-
-        // Guarda cópia com o turno atual do usuário para enriquecer a memória de longo prazo depois
-        const historicoParaMemoria = [...historico];
-        if (historico.length > 0 && historico[historico.length - 1].role === "user") {
-          historico.pop();
-        }
-        if (combinedTexto) {
-          const lastMemTurn = historicoParaMemoria[historicoParaMemoria.length - 1];
-          if (!lastMemTurn || lastMemTurn.role !== "user") {
-            historicoParaMemoria.push({ role: "user", parts: [{ text: combinedTexto }] });
-          }
-        }
-
-        const combinedTextoEnriquecido = enrichUserIntentForModel(combinedTexto, historico);
-        const payloadModel = {
-          textoUsuario: combinedTextoEnriquecido.trim(),
-          ragQuery: cleanRagQuery || combinedTexto.trim(),
-          inlineDatas: combinedInlineDatas,
-        };
-
-        let respostaObj;
-        try {
-          respostaObj = await consultarGeminiDinamicamente(historico, payloadModel, tenant, patient.ai_memory);
-        } catch (e) {
-          if (e.quota) {
-            await recordAiBlock(itemMessageIds, patient, e.code);
-            break;
-          }
-          console.error(`❌ [GEMINI ERROR] Falha ao processar IA: ${e.message}`);
-          try {
-            await sendAndSaveBotMessage({
-              patient,
-              telefoneUsuario,
-              text: SAFE_ERROR_FALLBACK,
-              tenant,
-              contextText: combinedTexto,
-              fallback: SAFE_ERROR_FALLBACK,
-              stage: "gemini_error",
-            });
-            markItemsStatus("answered", { patientId: patient.id, fallback: "gemini_error" });
-          } catch (sendErr) {
-            console.error(`❌ [WEBHOOK] Erro ao enviar mensagem de erro: ${sendErr.message}`);
-            const reason = sendErr.code === "META_AUTH_ERROR" ? `meta_auth_error: ${sendErr.message}` : "gemini_error_fallback_failed";
-            markItemsStatus("failed", { patientId: patient.id, reason });
-          }
-          break; // Sai do loop em caso de erro crítico
-        }
-
-        // Se o modelo possivelmente alucinou, enviar fallback e registrar
-        if (respostaObj && respostaObj.possibleHallucination) {
-          console.warn(`⚠️ [HALLUCINATION] Possível alucinação detectada para patient ${patient.id}`);
-          const fallback = "Desculpe, não tenho essa informação confirmada. Posso verificar com a equipe ou explicar de forma geral?";
-          try {
-            await sendAndSaveBotMessage({
-              patient,
-              telefoneUsuario,
-              text: fallback,
-              tenant,
-              contextText: combinedTexto,
-              fallback,
-              stage: "hallucination_fallback",
-            });
-            markItemsStatus("answered", { patientId: patient.id, fallback: "hallucination" });
-          } catch (sendErr) {
-            console.error(`❌ [WEBHOOK] Erro ao enviar fallback de alucinação: ${sendErr.message}`);
-            const reason = sendErr.code === "META_AUTH_ERROR" ? `meta_auth_error: ${sendErr.message}` : "hallucination_fallback_failed";
-            markItemsStatus("failed", { patientId: patient.id, reason });
-          }
-          // Não envia a resposta do modelo potencialmente incorreta
-          continue;
-        }
-
-        const respostaAi = respostaObj?.text || "";
-        let finalResult;
-        try {
-          finalResult = await finalizeAssistantResponse({
-            candidateText: respostaAi,
-            historico,
-            tenant,
-            payloadObject: payloadModel,
-            ragContext: respostaObj?.ragContext || "",
-            contextText: combinedTexto,
-          });
-        } catch (quotaErr) {
-          if (quotaErr.quota) {
-            await recordAiBlock(itemMessageIds, patient, quotaErr.code);
-            break;
-          }
-          throw quotaErr;
-        }
-        const safetyReport = finalResult.report;
-        logSanitization("model_response_finalized", safetyReport, { patientId: patient.id, tenantId: tenant.id });
-
-        // Divide a resposta para WhatsApp (prioriza mensagem única para evitar cortes por falha parcial de envio)
-        const mensagensAi = dividirMensagensWhatsApp(finalResult.text, WHATSAPP_MAX_CHARS, WHATSAPP_MAX_MESSAGES, {
-          contextText: combinedTexto,
-          fallback: getSafeFallback(combinedTexto),
-        });
-
-        if (mensagensAi.length === 0) {
-          console.warn(`⚠️  [WEBHOOK] Nenhuma mensagem foi gerada após dividir. Enviando fallback...`);
-          try {
-            await sendAndSaveBotMessage({
-              patient,
-              telefoneUsuario,
-              text: getSafeFallback(combinedTexto),
-              tenant,
-              contextText: combinedTexto,
-              stage: "empty_split_fallback",
-            });
-            markItemsStatus("answered", { patientId: patient.id, fallback: "empty_split" });
-          } catch (sendErr) {
-            console.error(`❌ [WEBHOOK] Erro ao enviar fallback: ${sendErr.message}`);
-            const reason = sendErr.code === "META_AUTH_ERROR" ? `meta_auth_error: ${sendErr.message}` : "empty_split_fallback_failed";
-            markItemsStatus("failed", { patientId: patient.id, reason });
-          }
-          continue;
-        }
-
-        // Atraso de digitação simulado baseado no conteúdo completo
-        const textoCompletoAi = mensagensAi.join("\n\n");
-        const delay = calcularDelayRestante(textoCompletoAi, inicioMs);
-        if (delay > 0) await sleep(delay);
-
-        // Envia e salva cada mensagem separadamente com melhor tratamento de erro
-        let envioCompleto = true;
-        let lastSendErr = null;
-        for (const mensagem of mensagensAi) {
-          try {
-            await sendAndSaveBotMessage({
-              patient,
-              telefoneUsuario,
-              text: mensagem,
-              tenant,
-              contextText: combinedTexto,
-              stage: "before_whatsapp_send",
-            });
-            console.log(`✅ [WEBHOOK] Mensagem salva e enviada com sucesso para ${maskPhone(telefoneUsuario)}`);
-          } catch (sendErr) {
-            envioCompleto = false;
-            lastSendErr = sendErr;
-            console.error(`❌ [WEBHOOK] Erro ao enviar mensagem para ${maskPhone(telefoneUsuario)}: ${sendErr.message}`);
-            break;
-          }
+        if (reply.delay > 0) await sleep(reply.delay);
+        for (const text of reply.texts) {
+          await sendAndSaveBotMessage({ patient, telefoneUsuario, text, tenant, contextText: reply.contextText });
           await sleep(delayAleatorio());
         }
-
-        const failReason = lastSendErr?.code === "META_AUTH_ERROR"
-          ? `meta_auth_error: ${lastSendErr.message}`
-          : "send_failed";
-        markItemsStatus(envioCompleto ? "answered" : "failed", {
-          patientId: patient.id,
-          reason: envioCompleto ? "sent" : failReason,
-        });
-
-        // Atualiza memória em background passando o turno atual do usuário e preservando campos do CRM
-        atualizarMemoriaLongoPrazo({ ...patient, ai_memory: patient.ai_memory }, historicoParaMemoria, textoCompletoAi)
-          .then((merged) => {
-            if (merged) patient.ai_memory = merged;
-          })
-          .catch((err) => {
-            console.warn(`⚠️  [WEBHOOK] Erro ao atualizar memória: ${err.message}`);
-          });
-
-        if (patient.status_kanban === "Novo") {
-          try {
-            const { data: atualizado } = await supabase.from("users_whatsapp").update({ status_kanban: "Em Atendimento" }).eq("id", patient.id).select().single();
-            if (atualizado) emitirEvento("patient_updated", atualizado);
-          } catch (updateErr) {
-            console.warn(`⚠️  [WEBHOOK] Erro ao atualizar status do paciente: ${updateErr.message}`);
-          }
-        }
-
-        // Pequeno respiro entre mensagens em fila para não parecer robótico demais
-        if (userPayloadBuffers.get(patient.id)?.length > 0) await sleep(1500);
+        for (const id of messageIds) updateIncomingMessageStatus(id, "answered", { patientId: patient.id, reason: reply.reason });
+        messageIds = [];
+        await afterWhatsAppReply(patient, tenant, reply);
+        if (userPayloadBuffers.get(patient.id)?.length) await sleep(1500);
       }
     } catch (err) {
-      console.error("❌ Erro no loop de processamento:", err.message);
-      for (const id of currentMessageIds) {
-        updateIncomingMessageStatus(id, "failed", { patientId: patient.id, reason: "processing_loop_exception" });
-      }
+      const reason = err.code === "META_AUTH_ERROR" ? "meta_auth_error" : "processing_loop_exception";
+      console.warn("[WHATSAPP] Falha no turno em memória.", { patientId: patient.id, reason });
+      for (const id of messageIds) updateIncomingMessageStatus(id, "failed", { patientId: patient.id, reason });
     } finally {
       processingUsers.delete(patient.id);
       debounceTimers.delete(patient.id);
-      const remaining = userPayloadBuffers.get(patient.id);
-      if (remaining && remaining.length > 0 && !isShuttingDown) {
-        console.log(`🔁 [QUEUE] Reagendando ${remaining.length} mensagem(ns) pendente(s) para usuário ${patient.id}.`);
+      if (userPayloadBuffers.get(patient.id)?.length && !isShuttingDown) {
         schedulePatientDebounce(patient, tenant, telefoneUsuario, DEBOUNCE_MS);
       } else {
         userPayloadBuffers.delete(patient.id);
-        console.log(`✅ [WEBHOOK] Limpeza concluída para usuário ${patient.id}`);
       }
     }
-  }, delayDebounceAtivo);
-  debounceTimers.set(patient.id, timer);
+  }, delayDebounceAtivo));
 }
 
-async function processIncomingMessage(change, paramMsg) {
+async function prepareDurableWhatsAppTurn(turn, storeInbound) {
+  const { data: tenant, error } = await supabase.from("tenants").select("*").eq("id", turn.tenant_id).single();
+  if (error || !tenant) throw new Error("Empresa do turno indisponível.");
+  const outcomes = new Map();
+  const items = [];
+  let patient;
+  for (const event of turn.events) {
+    const prepared = await processIncomingMessage({
+      metadata: { phone_number_id: event.channel }, contacts: [{ profile: { name: event.contactName } }],
+    }, event.message, { tenant, event, storeInbound, outcomes, phone: turn.contact_phone });
+    if (!prepared) continue;
+    if (event.channel !== tenant.phone_number_id) {
+      outcomes.set(event.message.id, { wamid: event.message.id, status: "failed", reason: "whatsapp_channel_changed", patientId: prepared.patient.id });
+      continue;
+    }
+    patient = prepared.patient;
+    items.push(prepared.item);
+  }
+  if (!items.length) return { texts: [], outcomes: [...outcomes.values()] };
+
+  const reply = await prepareWhatsAppTurn(items, patient, tenant);
+  const texts = reply.texts.map(text => sanitizeAiMessageWithReport(text, {
+    contextText: reply.contextText, maxChars: WHATSAPP_MAX_CHARS, fallback: getSafeFallback(reply.contextText),
+  }).text);
+  for (const item of items) outcomes.set(item.messageId, {
+    wamid: item.messageId, status: texts.length ? "awaiting_send" : reply.status,
+    reason: reply.reason, patientId: patient.id,
+  });
+  return {
+    texts, outcomes: [...outcomes.values()], patientId: patient.id, channel: tenant.phone_number_id, delay: reply.delay,
+    afterSend: () => afterWhatsAppReply(patient, tenant, { ...reply, texts }),
+  };
+}
+
+const whatsappQueue = createWhatsAppQueue({
+  db: supabase,
+  normalizePhone: normalizarTelefoneBR,
+  prepare: prepareDurableWhatsAppTurn,
+  async send(turn, outgoing, confirmLease) {
+    const { data: tenant, error } = await supabase.from("tenants").select("id, phone_number_id, wa_access_token")
+      .eq("id", turn.tenant_id).eq("phone_number_id", outgoing.channel).maybeSingle();
+    if (error) throw Object.assign(new Error("Não foi possível consultar o canal."), { code: "WA_CHANNEL_LOOKUP_FAILED" });
+    await confirmLease();
+    return enviarMensagemMeta(turn.contact_phone, outgoing.body, tenant, { outboxId: outgoing.id });
+  },
+  onMessage: msg => emitirEvento("new_message", msg, msg.tenant_id),
+  onOutcomes(turn, outcomes) {
+    for (const outcome of outcomes) {
+      if (AI_BLOCK_REASONS.includes(outcome.reason)) emitirEvento("ai_quota_reached", {
+        tenantId: turn.tenant_id, patientId: outcome.patientId, reason: outcome.reason,
+      }, turn.tenant_id);
+    }
+  },
+  delayBetween: delayAleatorio,
+});
+
+async function processIncomingMessage(change, paramMsg, durable = null) {
   let activeMessageId = null;
   try {
     if (!paramMsg?.id || !paramMsg.from || !change?.metadata?.phone_number_id) return;
     const messageId = paramMsg.id;
     activeMessageId = messageId;
 
-    // ── VERIFICAÇÃO DE IDEMPOTÊNCIA ──────────────────────
-    const claim = claimIncomingMessage(messageId, {
-      phoneNumberId: change.metadata?.phone_number_id,
-      from: paramMsg.from,
-    });
-    if (!claim.claimed) {
-      console.log(`⏭️  [WEBHOOK] Mensagem ${messageId} já está com status ${claim.status}. Ignorando duplicata.`);
-      return;
-    }
-
     const phoneNumberId = change.metadata.phone_number_id;
-    console.log(`🔍 [WEBHOOK] Buscando tenant para o Phone ID: ${phoneNumberId}`);
-    const { data: tenant } = await supabase.from("tenants").select("*").eq("phone_number_id", phoneNumberId).maybeSingle();
+    let tenant = durable?.tenant;
+    if (!durable) {
+      const claim = claimIncomingMessage(messageId, { phoneNumberId, from: paramMsg.from });
+      if (!claim.claimed) return;
 
-    if (!tenant) {
-      processedMessages.delete(messageId);
-      console.error(`❌ [WEBHOOK] Nenhum tenant encontrado para o ID: ${phoneNumberId}. Verifique o Painel Admin.`);
-      return;
+      const { data } = await supabase.from("tenants").select("*").eq("phone_number_id", phoneNumberId).maybeSingle();
+      tenant = data;
+      if (!tenant) {
+        processedMessages.delete(messageId);
+        console.error("[WEBHOOK] Canal WhatsApp sem tenant.");
+        return;
+      }
+
+      const dbClaim = await claimIncomingMessageInDatabase(messageId, tenant, paramMsg);
+      if (!dbClaim.claimed) {
+        processedMessages.set(messageId, {
+          ...getMessageProcessingState(messageId),
+          status: dbClaim.status,
+          reason: dbClaim.reason,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
     }
 
-    const dbClaim = await claimIncomingMessageInDatabase(messageId, tenant, paramMsg);
-    if (!dbClaim.claimed) {
-      processedMessages.set(messageId, {
-        ...getMessageProcessingState(messageId),
-        status: dbClaim.status,
-        reason: dbClaim.reason,
-        updatedAt: Date.now(),
-      });
-      console.log(`⏭️  [WEBHOOK] Mensagem ${messageId} já registrada no banco com status ${dbClaim.status}. Ignorando duplicata.`);
-      return;
-    }
-
-    console.log(`✅ [WEBHOOK] Tenant identificado: ${tenant.nome}`);
-    const telefoneUsuario = normalizarTelefoneBR(paramMsg.from);
+    const markStatus = durable ? (status, details) => durable.outcomes.set(messageId, {
+      wamid: messageId, status, reason: details.reason || details.skipped, patientId: details.patientId,
+    }) : (status, details) => updateIncomingMessageStatus(messageId, status, details);
+    const telefoneUsuario = durable?.phone || normalizarTelefoneBR(paramMsg.from);
     const nomeContato = change.contacts?.[0]?.profile?.name || "Contato";
 
     let textoLogSupabase = "[Formato não suportado]";
@@ -2788,20 +2744,26 @@ async function processIncomingMessage(change, paramMsg) {
 
     // Atualiza nome/tenant do paciente caso estivesse incompleto
     if (patient.nome !== nomeContato || !patient.tenant_id) {
-      await supabase.from("users_whatsapp").update({ nome: nomeContato, tenant_id: tenant.id }).eq("id", patient.id);
+      const { error } = await supabase.from("users_whatsapp").update({ nome: nomeContato })
+        .eq("id", patient.id).eq("tenant_id", tenant.id);
+      if (error && durable) throw new Error("Não foi possível atualizar o contato.");
       patient.nome = nomeContato;
     }
 
-    const msgUser = await saveMessage(patient.id, textoLogSupabase, "user", tenant.id);
-    emitirEvento("new_message", msgUser, tenant.id);
+    if (durable) {
+      await durable.storeInbound(durable.event, patient.id, textoLogSupabase);
+    } else {
+      const msgUser = await saveMessage(patient.id, textoLogSupabase, "user", tenant.id);
+      emitirEvento("new_message", msgUser, tenant.id);
+    }
 
     if (isNonConversational) {
-      updateIncomingMessageStatus(messageId, "answered", { patientId: patient.id, skipped: "non_conversational_media" });
+      markStatus("answered", { patientId: patient.id, skipped: "non_conversational_media" });
       return;
     }
 
     if (mediaAuthError) {
-      updateIncomingMessageStatus(messageId, "failed", { patientId: patient.id, reason: "meta_auth_error" });
+      markStatus("failed", { patientId: patient.id, reason: "meta_auth_error" });
       return;
     }
 
@@ -2813,7 +2775,8 @@ async function processIncomingMessage(change, paramMsg) {
         : trialExpired
           ? AI_BLOCK.TRIAL_EXPIRED
           : tenant.status === "pausado" ? AI_BLOCK.TENANT_PAUSED : AI_BLOCK.TENANT_CANCELLED;
-      await recordAiBlock([messageId], patient, skipReason);
+      if (durable) markStatus("failed", { patientId: patient.id, reason: skipReason });
+      else await recordAiBlock([messageId], patient, skipReason);
       return;
     }
 
@@ -2823,7 +2786,7 @@ async function processIncomingMessage(change, paramMsg) {
     const isOptOut = /\b(sair|parar|cancelar|descadastrar|stop)\b/i.test(lowerBody);
 
     if (isHumanRequest || isOptOut) {
-      await updatePatientWithKanbanFallback({
+      const { row, error } = await updatePatientWithKanbanFallback({
         patientId: patient.id,
         tenantId: tenant.id,
         updates: {
@@ -2831,14 +2794,16 @@ async function processIncomingMessage(change, paramMsg) {
           status_kanban: isHumanRequest ? "Em Atendimento" : "Resolvido",
         },
       });
+      if (durable && (error || !row)) throw new Error("Não foi possível pausar a IA para o contato.");
+      if (row) emitirEvento("patient_updated", row, tenant.id);
       patient.is_ai_active = false;
       console.log(`🛑 [HANDOFF] Contato ${maskPhone(telefoneUsuario)} solicitou ${isOptOut ? 'opt-out' : 'atendente humano'}. IA pausada.`);
-      updateIncomingMessageStatus(messageId, "answered", { patientId: patient.id, skipped: isOptOut ? "opt_out" : "human_handoff" });
+      markStatus("answered", { patientId: patient.id, skipped: isOptOut ? "opt_out" : "human_handoff" });
       return;
     }
 
     if (!patient.is_ai_active) {
-      updateIncomingMessageStatus(messageId, "answered", { patientId: patient.id, skipped: "ai_inactive" });
+      markStatus("answered", { patientId: patient.id, skipped: "ai_inactive" });
       return;
     }
 
@@ -2849,13 +2814,16 @@ async function processIncomingMessage(change, paramMsg) {
       textoParaGemini = "O usuário enviou um arquivo de mídia, mas ocorreu um erro técnico ao baixar. Peça educadamente para ele digitar por texto.";
     }
 
+    const item = { textoParaGemini, rawUserText, inlineData, messageId, mediaKey, isAudio: paramMsg.type === "audio" };
+    if (durable) return { patient, item };
+
     // ── DEBOUNCE / QUEUE ────────────────────────────────
     await updateIncomingMessageStatus(messageId, "processing", { patientId: patient.id });
     if (!userPayloadBuffers.has(patient.id)) {
       userPayloadBuffers.set(patient.id, []);
     }
     const buffer = userPayloadBuffers.get(patient.id);
-    buffer.push({ textoParaGemini, rawUserText, inlineData, messageId, mediaKey, isAudio: paramMsg.type === "audio" });
+    buffer.push(item);
 
     // Se já estiver sendo processado pela IA, não reinicia o timer.
     // O loop 'while' abaixo (ou reagendamento no finally) vai pegar o conteúdo novo do buffer.
@@ -2870,6 +2838,7 @@ async function processIncomingMessage(change, paramMsg) {
     schedulePatientDebounce(patient, tenant, telefoneUsuario, delayDebounceAtivo);
 
   } catch (err) {
+    if (durable) throw err;
     console.error("❌ Erro ao processar webhook:", err.message);
     if (activeMessageId) {
       updateIncomingMessageStatus(activeMessageId, "failed", { reason: "webhook_exception" });
@@ -2889,6 +2858,7 @@ app.use((err, _req, res, _next) => {
 // ── 10. INICIAÇÃO & SHUTDOWN GRACIOSO ────────────────────────
 let serverInstance = null;
 if (require.main === module) {
+  const whatsappWorker = isDurableWhatsAppEnabled() ? whatsappQueue.start() : null;
   serverInstance = app.listen(PORT, () => {
     console.log(`\n🚀 ZapAI SaaS v3.0.0 (API Oficial Meta) em http://localhost:${PORT}`);
   });
@@ -2896,6 +2866,7 @@ if (require.main === module) {
   const gracefulShutdown = async (signal) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    const workerStopped = whatsappWorker?.stop();
     console.log(`\n🛑 [SHUTDOWN] Sinal ${signal} recebido. Encerrando graciosamente...`);
     clearInterval(processedMessagesCleanupTimer);
 
@@ -2921,6 +2892,7 @@ if (require.main === module) {
     while (processingUsers.size > 0 && Date.now() < deadline) {
       await sleep(100);
     }
+    if (workerStopped) await Promise.race([workerStopped, sleep(Math.max(0, deadline - Date.now()))]);
 
     if (serverInstance) {
       serverInstance.close(() => process.exit(0));
@@ -2945,6 +2917,8 @@ module.exports = {
   sanitizeAiMessageWithReport,
   validateAiMessage,
   testState: global.__testState__ || null,
+  ...(process.env.TEST_MODE === "true" || process.env.TEST_MODE === "1"
+    ? { processNextWhatsAppTurn: whatsappQueue.processNext } : {}),
   clearTestState: () => {
     global.__testState__ = { sentMessages: [], geminiCalls: [] };
     processedMessages.clear();

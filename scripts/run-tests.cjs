@@ -18,6 +18,7 @@ for (const file of [
   'auth-routes.test.js',
   'crm-and-webhook-edge.test.js',
   'integration/webhook.integration.test.js',
+  'integration/whatsapp-durable.test.js',
   'integration/integration.spec.js',
 ]) {
   const result = spawnSync(process.execPath, ['tests/' + file], { env, stdio: 'inherit' });
