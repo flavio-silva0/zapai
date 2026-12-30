@@ -1201,25 +1201,35 @@ app.use((_req, res, next) => {
   next();
 });
 
-const ALLOWED_ORIGINS = [
-  "https://zapai-iota.vercel.app",
-  process.env.FRONTEND_URL,
-  ...(process.env.NODE_ENV !== "production"
-    ? [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-      ]
-    : []),
-].filter(Boolean);
+function parseAllowedOrigins() {
+  const configuredFrontendOrigins = String(process.env.FRONTEND_URL || "")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  return [...new Set([
+    "https://zapai-iota.vercel.app",
+    ...configuredFrontendOrigins,
+    ...(process.env.NODE_ENV !== "production"
+      ? [
+          "http://localhost:5173",
+          "http://127.0.0.1:5173",
+          "http://localhost:3000",
+          "http://127.0.0.1:3000",
+        ]
+      : []),
+  ])];
+}
+
+const ALLOWED_ORIGINS = parseAllowedOrigins();
 
 app.use(
   cors({
     origin: (origin, callback) => {
       // Permite requisições sem origin (curl, mobile, webhooks, server-to-server)
       if (!origin) return callback(null, true);
-      const isAllowed = ALLOWED_ORIGINS.includes(origin);
+      const cleanOrigin = String(origin).trim().replace(/\/+$/, "");
+      const isAllowed = parseAllowedOrigins().includes(cleanOrigin);
 
       if (isAllowed) {
         return callback(null, true);
@@ -1256,7 +1266,7 @@ function getReqTenantId(req) {
   return req.query?.tenantId || req.headers?.["x-tenant-id"] || null;
 }
 
-app.get("/health", async (_req, res) => {
+app.get(["/health", "/api/health"], async (_req, res) => {
   let dbOk = false;
   try {
     const { error } = await supabase.from("tenants").select("id").limit(1);
@@ -1274,7 +1284,7 @@ app.get("/health", async (_req, res) => {
   });
 });
 
-app.get("/health/ready", async (_req, res) => {
+app.get(["/health/ready", "/api/health/ready"], async (_req, res) => {
   try {
     const { error } = await supabase.from("tenants").select("id").limit(1);
     if (error) throw error;
@@ -1323,7 +1333,8 @@ app.get("/api/tenant/whatsapp", requireAuth, async (req, res) => {
     masked_token: masked,
     token_preview: masked || null,
     webhook_url: `${baseUrl}/webhook/whatsapp`,
-    verify_token: process.env.META_VERIFY_TOKEN || "Configure META_VERIFY_TOKEN no servidor",
+    has_verify_token: Boolean(process.env.META_VERIFY_TOKEN),
+    verify_token: process.env.META_VERIFY_TOKEN || null,
   });
 });
 
@@ -1343,8 +1354,14 @@ app.put("/api/tenant/whatsapp", requireAuth, forbidViewer, async (req, res) => {
   if (phone_number_id !== undefined) {
     updates.phone_number_id = String(phone_number_id || "").trim() || null;
   }
-  if (wa_access_token !== undefined && String(wa_access_token).trim() !== "" && !String(wa_access_token).includes("••••")) {
+  if (wa_access_token === null || (typeof wa_access_token === "string" && wa_access_token.trim() === "")) {
+    updates.wa_access_token = null;
+  } else if (wa_access_token !== undefined && !String(wa_access_token).includes("••••")) {
     updates.wa_access_token = String(wa_access_token).trim();
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({ error: "Nenhum campo válido informado para atualização." });
   }
 
   const { data, error } = await supabase
@@ -1451,9 +1468,9 @@ app.get("/api/stats", requireAuth, async (req, res) => {
   }
 
   const [
-    { data: allPatients = [], count: totalPatientsCount },
-    { count: totalMensagensCount },
-    { data: recentMessages = [] },
+    patientsRes,
+    messagesCountRes,
+    recentMessagesRes,
     tenantResult,
   ] = await Promise.all([
     patientsQuery,
@@ -1461,6 +1478,13 @@ app.get("/api/stats", requireAuth, async (req, res) => {
     recentMessagesQuery,
     tenantInfoQuery ? tenantInfoQuery.maybeSingle() : Promise.resolve({ data: null }),
   ]);
+  if (patientsRes?.error || messagesCountRes?.error || recentMessagesRes?.error) {
+    return res.status(503).json({ error: "Estatísticas temporariamente indisponíveis." });
+  }
+  const allPatients = Array.isArray(patientsRes?.data) ? patientsRes.data : [];
+  const totalPatientsCount = patientsRes?.count;
+  const totalMensagensCount = messagesCountRes?.count;
+  const recentMessages = Array.isArray(recentMessagesRes?.data) ? recentMessagesRes.data : [];
   const tenantInfo = tenantResult?.data || null;
   const totalLeads = typeof totalPatientsCount === "number" ? totalPatientsCount : allPatients.length;
 

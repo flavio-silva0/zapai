@@ -31,6 +31,26 @@ function isTestEnvironment() {
   return process.env.TEST_MODE === "true" || process.env.TEST_MODE === "1";
 }
 
+function isProductionConciergeFallback(provider) {
+  return (
+    provider === "sandbox" &&
+    process.env.NODE_ENV === "production" &&
+    !isTestEnvironment()
+  );
+}
+
+function buildPublicBillingState() {
+  const activeProvider = getActiveBillingProvider();
+  const isProdSandbox = isProductionConciergeFallback(activeProvider);
+  return {
+    activeProvider,
+    provider: isProdSandbox ? "concierge" : activeProvider,
+    billingLiveReady: activeProvider !== "sandbox",
+    isProdSandbox,
+    supportedPaymentMethods: getSupportedPaymentMethods(activeProvider),
+  };
+}
+
 function getActiveBillingProvider() {
   const preferred = String(process.env.BILLING_PROVIDER || "").trim().toLowerCase();
   const isTest = isTestEnvironment();
@@ -544,11 +564,12 @@ async function upsertStripeInvoice({
 
 // ── GET /api/billing/plans (Público) ──────────────────────────
 router.get("/plans", (_req, res) => {
-  const provider = getActiveBillingProvider();
+  const { provider, billingLiveReady, supportedPaymentMethods } = buildPublicBillingState();
   const plansList = PLAN_ORDER.map((key) => PLANS[key]);
   res.json({
     provider,
-    supportedPaymentMethods: getSupportedPaymentMethods(provider),
+    billingLiveReady,
+    supportedPaymentMethods,
     currency: "BRL",
     plans: plansList,
   });
@@ -556,14 +577,14 @@ router.get("/plans", (_req, res) => {
 
 // ── GET /api/billing/subscription (Autenticado) ───────────────
 router.get("/subscription", requireAuth, async (req, res) => {
-  const provider = getActiveBillingProvider();
+  const { provider, billingLiveReady, supportedPaymentMethods } = buildPublicBillingState();
   const allPlans = PLAN_ORDER.map((key) => PLANS[key]);
-  const supportedPaymentMethods = getSupportedPaymentMethods(provider);
   const tenantId = req.user.tenantId;
 
   if (!tenantId) {
     return res.json({
       provider,
+      billingLiveReady,
       supportedPaymentMethods,
       usage: buildTenantUsageSummary({ plan: "enterprise", status: "ativo" }, 0),
       plans: allPlans,
@@ -601,6 +622,7 @@ router.get("/subscription", requireAuth, async (req, res) => {
 
   res.json({
     provider,
+    billingLiveReady,
     supportedPaymentMethods,
     tenant,
     plan: activePlan,
@@ -898,7 +920,25 @@ router.post(
       }
     }
 
-    // ── PROVEDOR 3: SANDBOX / HOMOLOGAÇÃO INTEGRADA ───────────────
+    // ── PROVEDOR 3: SANDBOX / CONCIERGE EM PRODUÇÃO ───────────────
+    if (isProductionConciergeFallback(provider)) {
+      const supportPhone = getSupportWhatsAppNumber();
+      const cycleLabel = normalizedCycle === "annual" ? "Anual" : "Mensal";
+      return res.status(200).json({
+        provider: "concierge",
+        sandbox: false,
+        sandboxMode: false,
+        assistedCheckoutRequired: true,
+        plan: targetPlan,
+        billingCycle: normalizedCycle,
+        message:
+          "Pagamento automático online em ativação. Finalize sua assinatura com ativação imediata pelo nosso WhatsApp oficial.",
+        contactUrl: `https://wa.me/${supportPhone}?text=${encodeURIComponent(
+          `Olá! Quero contratar o plano ${targetPlan.name} (${cycleLabel}) da ZapAI.`
+        )}`,
+      });
+    }
+
     const externalId = `zapai_inv_${crypto.randomUUID().slice(0, 12)}`;
     const dueDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split("T")[0];
     const pixCopyPaste = `00020126580014BR.GOV.BCB.PIX0136zapai-pagamentos-${targetPlan.id}-${externalId}5204000053039865406${amountBrl.toFixed(2)}5802BR5913ZAPAI SAAS BR6009SAO PAULO62070503***6304ABCD`;
@@ -946,7 +986,10 @@ router.post(
 // ── POST /api/billing/confirm-sandbox (Confirmação em homologação/teste) ──
 router.post("/confirm-sandbox", requireAuth, forbidViewer, async (req, res) => {
   const provider = getActiveBillingProvider();
-  if (provider !== "sandbox" && !isTestEnvironment() && process.env.BILLING_SANDBOX_MODE !== "true") {
+  if (
+    (process.env.NODE_ENV === "production" && !isTestEnvironment()) ||
+    (provider !== "sandbox" && !isTestEnvironment() && process.env.BILLING_SANDBOX_MODE !== "true")
+  ) {
     return res.status(403).json({ error: "Confirmação direta disponível apenas em modo de homologação." });
   }
 

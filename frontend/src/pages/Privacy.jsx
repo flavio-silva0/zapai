@@ -77,8 +77,8 @@ Para exercer seus direitos, utilize o canal direto de privacidade listado na Se�
     {
       title: "10. Contato e Encarregado de Dados (DPO)",
       content: `Para exercer qualquer direito previsto na LGPD, esclarecer dúvidas de privacidade ou solicitar exclusão de registros:
-• Encarregado de Proteção de Dados (DPO): privacidade@zapai.com.br
-• Atendimento Geral: contato@zapai.com.br
+• Encarregado de Proteção de Dados (DPO): fjrcs2003@hotmail.com
+• Atendimento Geral e Suporte Comercial: WhatsApp (11) 96256-6086 (https://wa.me/5511962566086) ou fjrcs2003@hotmail.com
 • Plataforma: ZapAI — Conexão, Inteligência e Confiança`
     },
   ];

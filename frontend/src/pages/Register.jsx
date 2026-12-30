@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, EyeOff, ShieldCheck, MailCheck, Check, ArrowRight } from "lucide-react";
 import { apiFetch } from "../api";
 import { useAuth } from "../context/AuthContext";
-import { googleSignIn, registrationClient } from "../registrationAuth";
+import { getAuthClientConfig, googleSignIn, registrationClient } from "../registrationAuth";
 
 const STATES = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
 const SEGMENTS = {
@@ -56,6 +56,7 @@ export default function Register() {
   const [show, setShow] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [resendEmail, setResendEmail] = useState("");
+  const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
   const [form, setForm] = useState({
     nome: "",
     email: "",
@@ -78,6 +79,11 @@ export default function Register() {
 
   useEffect(() => {
     document.title = "Criar Conta Grátis — ZapAI";
+    let active = true;
+    getAuthClientConfig().then((cfg) => {
+      if (active) setGoogleAuthEnabled(Boolean(cfg?.googleAuthEnabled));
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -259,6 +265,7 @@ export default function Register() {
   }
 
   async function startGoogle() {
+    if (!googleAuthEnabled) return;
     setLoading(true);
     setError("");
     try {
@@ -358,15 +365,34 @@ export default function Register() {
             <>
               {step === 1 && !google && (
                 <>
-                  <button type="button" disabled={loading} onClick={startGoogle} className="btn-outline w-full flex items-center justify-center gap-3 h-12">
-                    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                      <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2.2H12v4.2h5.4a4.6 4.6 0 0 1-2 3v2.5h3.3c1.9-1.8 2.9-4.4 2.9-7.5Z" />
-                      <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.3l-3.3-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3v2.6A10 10 0 0 0 12 22Z" />
-                      <path fill="#FBBC05" d="M6.4 14.1a6 6 0 0 1 0-4.2V7.3H3a10 10 0 0 0 0 9.4l3.4-2.6Z" />
-                      <path fill="#EA4335" d="M12 5.8c1.5 0 2.8.5 3.8 1.5l2.9-2.9A9.6 9.6 0 0 0 12 2a10 10 0 0 0-9 5.3l3.4 2.6C7.2 7.6 9.4 5.8 12 5.8Z" />
-                    </svg>
-                    {loading ? "Conectando…" : "Criar conta com Google / Gmail"}
-                  </button>
+                  {googleAuthEnabled ? (
+                    <button type="button" disabled={loading} onClick={startGoogle} className="btn-outline w-full flex items-center justify-center gap-3 h-12">
+                      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                        <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2.2H12v4.2h5.4a4.6 4.6 0 0 1-2 3v2.5h3.3c1.9-1.8 2.9-4.4 2.9-7.5Z" />
+                        <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.3l-3.3-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3v2.6A10 10 0 0 0 12 22Z" />
+                        <path fill="#FBBC05" d="M6.4 14.1a6 6 0 0 1 0-4.2V7.3H3a10 10 0 0 0 0 9.4l3.4-2.6Z" />
+                        <path fill="#EA4335" d="M12 5.8c1.5 0 2.8.5 3.8 1.5l2.9-2.9A9.6 9.6 0 0 0 12 2a10 10 0 0 0-9 5.3l3.4 2.6C7.2 7.6 9.4 5.8 12 5.8Z" />
+                      </svg>
+                      {loading ? "Conectando…" : "Criar conta com Google / Gmail"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      title="Cadastro com Google estará disponível em breve. Cadastre-se com seu e-mail abaixo."
+                      className="btn-outline w-full flex items-center justify-center gap-2.5 h-12 opacity-60 cursor-not-allowed"
+                    >
+                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="opacity-70">
+                        <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2.2H12v4.2h5.4a4.6 4.6 0 0 1-2 3v2.5h3.3c1.9-1.8 2.9-4.4 2.9-7.5Z" />
+                        <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.3l-3.3-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3v2.6A10 10 0 0 0 12 22Z" />
+                        <path fill="#FBBC05" d="M6.4 14.1a6 6 0 0 1 0-4.2V7.3H3a10 10 0 0 0 0 9.4l3.4-2.6Z" />
+                        <path fill="#EA4335" d="M12 5.8c1.5 0 2.8.5 3.8 1.5l2.9-2.9A9.6 9.6 0 0 0 12 2a10 10 0 0 0-9 5.3l3.4 2.6C7.2 7.6 9.4 5.8 12 5.8Z" />
+                      </svg>
+                      <span>Criar conta com Google</span>
+                      <span className="badge badge-warning text-[10px]">Em breve</span>
+                    </button>
+                  )}
                   <div className="flex items-center gap-4 my-6 text-xs text-[var(--text-muted)]">
                     <span className="h-px bg-[var(--border-subtle)] flex-1" />
                     ou cadastre-se com e-mail

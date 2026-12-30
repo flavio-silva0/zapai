@@ -730,7 +730,7 @@ async function extractTextFromRequestBody({ tipo, url, texto, fileType, base64Da
     return limitPromptText(bodyText, 50000);
   }
 
-  if (tipo === "file" && base64Data && fileType) {
+  if (tipo === "file" && typeof base64Data === "string" && base64Data && typeof fileType === "string" && fileType) {
     const buffer = Buffer.from(base64Data, "base64");
     if (buffer.length > 10 * 1024 * 1024) {
       throw new AppError(413, "Arquivo excede o limite máximo permitido de 10MB.");

@@ -522,6 +522,69 @@ async function invoke(method, url, { token, body, rawBody, headers = {} } = {}) 
     delete process.env.ASAAS_WEBHOOK_TOKEN;
   }
 
+  // 12. Production Guard: NODE_ENV=production without Stripe/Asaas must NOT expose sandbox free activation
+  const supabasePkg = require("@supabase/supabase-js");
+  const origCreateClient = supabasePkg.createClient;
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevTestMode = process.env.TEST_MODE;
+  const prevStripe = process.env.STRIPE_SECRET_KEY;
+  const prevAsaas = process.env.ASAAS_API_KEY;
+  const prevBillProv = process.env.BILLING_PROVIDER;
+  try {
+    supabasePkg.createClient = () => db;
+    process.env.NODE_ENV = "production";
+    process.env.TEST_MODE = "false";
+    delete process.env.STRIPE_SECRET_KEY;
+    delete process.env.ASAAS_API_KEY;
+    delete process.env.BILLING_PROVIDER;
+
+    const prodPlansRes = await invoke("GET", "/api/billing/plans");
+    assert.equal(prodPlansRes.status, 200);
+    assert.equal(prodPlansRes.body.provider, "concierge");
+    assert.equal(prodPlansRes.body.billingLiveReady, false);
+
+    const prodSubRes = await invoke("GET", "/api/billing/subscription", { token: ownerToken });
+    assert.equal(prodSubRes.status, 200);
+    assert.equal(prodSubRes.body.provider, "concierge");
+    assert.equal(prodSubRes.body.billingLiveReady, false);
+
+    const prodCheckoutRes = await invoke("POST", "/api/billing/checkout", {
+      token: ownerToken,
+      body: { planId: "pro", billingCycle: "monthly", paymentMethod: "PIX" },
+    });
+    assert.equal(prodCheckoutRes.status, 200);
+    assert.equal(prodCheckoutRes.body.provider, "concierge");
+    assert.equal(prodCheckoutRes.body.sandbox, false);
+    assert.equal(prodCheckoutRes.body.assistedCheckoutRequired, true);
+    assert.ok(prodCheckoutRes.body.contactUrl.includes("5511962566086"));
+    assert.equal(
+      prodCheckoutRes.body.message,
+      "Pagamento automático online em ativação. Finalize sua assinatura com ativação imediata pelo nosso WhatsApp oficial."
+    );
+
+    // Direct confirm-sandbox bypass must also be denied (403) in production
+    const prodConfirmBypass = await invoke("POST", "/api/billing/confirm-sandbox", {
+      token: ownerToken,
+      body: { planId: "pro", billingCycle: "monthly" },
+    });
+    assert.equal(prodConfirmBypass.status, 403);
+
+    // Tenant must remain paused on growth (never promoted to ativo / pro for free)
+    const { data: tenantAfterProdGuard } = await db.from("tenants").select("*").eq("id", tenantId).maybeSingle();
+    assert.equal(tenantAfterProdGuard.status, "pausado");
+    assert.equal(tenantAfterProdGuard.plan, "growth");
+  } finally {
+    supabasePkg.createClient = origCreateClient;
+    process.env.NODE_ENV = prevNodeEnv;
+    process.env.TEST_MODE = prevTestMode;
+    if (prevStripe === undefined) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = prevStripe;
+    if (prevAsaas === undefined) delete process.env.ASAAS_API_KEY;
+    else process.env.ASAAS_API_KEY = prevAsaas;
+    if (prevBillProv === undefined) delete process.env.BILLING_PROVIDER;
+    else process.env.BILLING_PROVIDER = prevBillProv;
+  }
+
   console.log("✅ Billing, Lead Limits, Stripe/Asaas Webhooks, Idempotency & Cancel tests passed!");
   process.exit(0);
 })();

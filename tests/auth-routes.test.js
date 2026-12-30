@@ -182,6 +182,79 @@ const { app } = require("../src/index");
     }
 
     console.log("Auth routes passed: login without AUTH_REDIRECT_URL, change-password sync/revocation, paused 402 vs billing access, register plan propagation.");
+
+    // 6. /api/health, /api/health/ready e CORS com múltiplas origens em FRONTEND_URL
+    const prevFrontendUrl = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = " https://app.cliente1.com/ , https://painel.cliente2.com ";
+    try {
+      const h1 = await req("GET", "/api/health");
+      assert.equal(h1.status, 200);
+      assert.equal(h1.body.status, "ok");
+
+      const h2 = await req("GET", "/api/health/ready");
+      assert.equal(h2.status, 200);
+      assert.equal(h2.body.ready, true);
+
+      const corsOk = await fetch(base + "/api/health", { headers: { Origin: "https://painel.cliente2.com" } });
+      assert.equal(corsOk.headers.get("access-control-allow-origin"), "https://painel.cliente2.com");
+
+      const corsNoCompetitor = await fetch(base + "/api/health", { headers: { Origin: "https://zapai.com.br" } });
+      assert.equal(corsNoCompetitor.headers.get("access-control-allow-origin"), null);
+    } finally {
+      if (prevFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = prevFrontendUrl;
+    }
+
+    // 7. GET /api/auth/config: googleAuthEnabled, cache de 5 min e fallback false seguro
+    const regMod = require("../src/routes/registration");
+    regMod._clearAuthConfigCache();
+    const cfgDefault = await req("GET", "/api/auth/config");
+    assert.equal(cfgDefault.status, 200);
+    assert.equal(cfgDefault.body.googleAuthEnabled, false);
+    assert.equal(cfgDefault.body.googleEnabled, false);
+
+    let settingsFetchCalls = 0;
+    let shouldFailSettings = false;
+    const origFetch = globalThis.fetch;
+    process.env.TEST_AUTH_SETTINGS_FETCH = "true";
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).endsWith("/auth/v1/settings")) {
+        settingsFetchCalls++;
+        if (shouldFailSettings) throw new Error("timeout");
+        return {
+          ok: true,
+          json: async () => ({ external: { google: true } }),
+        };
+      }
+      return origFetch(url, opts);
+    };
+    try {
+      regMod._clearAuthConfigCache();
+      const cfgTrue = await req("GET", "/api/auth/config");
+      assert.equal(cfgTrue.status, 200);
+      assert.equal(cfgTrue.body.googleAuthEnabled, true);
+      assert.equal(cfgTrue.body.googleEnabled, true);
+      assert.equal(settingsFetchCalls, 1);
+
+      // Segunda chamada dentro de 5 min usa cache sem refazer fetch
+      const cfgCached = await req("GET", "/api/auth/config");
+      assert.equal(cfgCached.status, 200);
+      assert.equal(cfgCached.body.googleAuthEnabled, true);
+      assert.equal(settingsFetchCalls, 1);
+
+      // Em erro/timeout após expirar cache, cai para fallback seguro googleAuthEnabled=false (HTTP 200)
+      regMod._clearAuthConfigCache();
+      shouldFailSettings = true;
+      const cfgErr = await req("GET", "/api/auth/config");
+      assert.equal(cfgErr.status, 200);
+      assert.equal(cfgErr.body.googleAuthEnabled, false);
+    } finally {
+      globalThis.fetch = origFetch;
+      delete process.env.TEST_AUTH_SETTINGS_FETCH;
+      regMod._clearAuthConfigCache();
+    }
+
+    console.log("Phase 1 config/health/CORS checks passed ✅");
   } finally {
     regHelper.authClient = origAuthClient;
     await db.from("users").update(origUser).eq("id", 1);

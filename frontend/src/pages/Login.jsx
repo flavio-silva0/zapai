@@ -1,7 +1,7 @@
 import { useState, useContext, useEffect } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { apiFetch } from "../api";
-import { googleSignIn } from "../registrationAuth";
+import { getAuthClientConfig, googleSignIn } from "../registrationAuth";
 import { AuthContext } from "../context/AuthContext";
 import { Eye, EyeOff, Lock, UserCheck } from "lucide-react";
 
@@ -14,12 +14,19 @@ export default function Login() {
   const [showPwd, setShowPwd] = useState(false);
   const [slowNotice, setSlowNotice] = useState(false);
   const [notice, setNotice] = useState("");
+  const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
 
   useEffect(() => {
     document.title = "Entrar — ZapAI";
+    let active = true;
+    getAuthClientConfig().then((cfg) => {
+      if (active) setGoogleAuthEnabled(Boolean(cfg?.googleAuthEnabled));
+    });
+    return () => { active = false; };
   }, []);
 
   async function googleLogin() {
+    if (!googleAuthEnabled) return;
     setLoading(true);
     setErro("");
     setNotice("");
@@ -119,9 +126,34 @@ export default function Login() {
             Bem-vindo de volta ao painel de atendimento.
           </p>
 
-          <button type="button" onClick={googleLogin} disabled={loading} className="btn-outline w-full h-12 mb-5">
-            Entrar com Google / Gmail
-          </button>
+          {googleAuthEnabled ? (
+            <button type="button" onClick={googleLogin} disabled={loading} className="btn-outline w-full h-12 mb-5 flex items-center justify-center gap-2.5">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2.2H12v4.2h5.4a4.6 4.6 0 0 1-2 3v2.5h3.3c1.9-1.8 2.9-4.4 2.9-7.5Z" />
+                <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.3l-3.3-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3v2.6A10 10 0 0 0 12 22Z" />
+                <path fill="#FBBC05" d="M6.4 14.1a6 6 0 0 1 0-4.2V7.3H3a10 10 0 0 0 0 9.4l3.4-2.6Z" />
+                <path fill="#EA4335" d="M12 5.8c1.5 0 2.8.5 3.8 1.5l2.9-2.9A9.6 9.6 0 0 0 12 2a10 10 0 0 0-9 5.3l3.4 2.6C7.2 7.6 9.4 5.8 12 5.8Z" />
+              </svg>
+              <span>Entrar com Google / Gmail</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              aria-disabled="true"
+              title="Login com Google estará disponível em breve. Entre usando seu e-mail e senha abaixo."
+              className="btn-outline w-full h-12 mb-5 flex items-center justify-center gap-2.5 opacity-60 cursor-not-allowed"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="opacity-70">
+                <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2.2H12v4.2h5.4a4.6 4.6 0 0 1-2 3v2.5h3.3c1.9-1.8 2.9-4.4 2.9-7.5Z" />
+                <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.3l-3.3-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3v2.6A10 10 0 0 0 12 22Z" />
+                <path fill="#FBBC05" d="M6.4 14.1a6 6 0 0 1 0-4.2V7.3H3a10 10 0 0 0 0 9.4l3.4-2.6Z" />
+                <path fill="#EA4335" d="M12 5.8c1.5 0 2.8.5 3.8 1.5l2.9-2.9A9.6 9.6 0 0 0 12 2a10 10 0 0 0-9 5.3l3.4 2.6C7.2 7.6 9.4 5.8 12 5.8Z" />
+              </svg>
+              <span>Entrar com Google</span>
+              <span className="badge badge-warning text-[10px]">Em breve</span>
+            </button>
+          )}
 
           {notice && (
             <p role="status" className="p-3.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-sm text-teal-700 dark:text-teal-300 mb-4 font-medium">

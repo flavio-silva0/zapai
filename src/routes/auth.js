@@ -49,11 +49,15 @@ router.post("/login", async (req, res) => {
   }
 
   // Busca usuário
-  const { data: user } = await supabase
+  const { data: user, error: userErr } = await supabase
     .from("users")
     .select("*")
     .eq("email", email.toLowerCase().trim())
     .single();
+
+  if (userErr && userErr.code && userErr.code !== "PGRST116") {
+    return res.status(503).json({ error: "Autenticação temporariamente indisponível." });
+  }
 
   if (!user || !user.is_active) {
     return res.status(401).json({ error: "E-mail ou senha incorretos." });
@@ -115,12 +119,15 @@ router.post("/login", async (req, res) => {
 
 // ── GET /api/auth/me ──────────────────────────────────────────
 router.get("/me", requireAuth, async (req, res) => {
-  const { data: user } = await supabase
+  const { data: user, error: userErr } = await supabase
     .from("users")
     .select("id, email, nome, role, tenant_id, is_active, created_at")
     .eq("id", req.user.userId)
     .single();
 
+  if (userErr && userErr.code && userErr.code !== "PGRST116") {
+    return res.status(503).json({ error: "Autenticação temporariamente indisponível." });
+  }
   if (!user) return res.status(404).json({ error: "Usuário não encontrado." });
   if (user.is_active === false) {
     return res.status(403).json({ error: "Usuário inativo ou desativado." });

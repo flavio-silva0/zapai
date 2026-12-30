@@ -255,6 +255,7 @@ export default function Settings() {
   }, [checkoutParam, loadBillingSubscription, refreshAuthSession]);
 
   const billingProvider = billingData?.provider || billingData?.billingProvider || "stripe";
+  const isConciergeBilling = billingProvider === "concierge" || billingData?.billingLiveReady === false;
   const supportedPaymentMethods = Array.isArray(billingData?.supportedPaymentMethods) && billingData.supportedPaymentMethods.length > 0
     ? billingData.supportedPaymentMethods
     : billingProvider === "asaas"
@@ -262,6 +263,13 @@ export default function Settings() {
       : billingProvider === "sandbox"
         ? ["PIX", "CREDIT_CARD"]
         : ["CREDIT_CARD"];
+
+  const buildConciergeWhatsAppUrl = (plan, cycle = billingCycle) => {
+    const cycleLabel = cycle === "annual" ? "Anual" : "Mensal";
+    const orgLabel = tenant?.nome ? ` para ${tenant.nome}` : "";
+    const msg = `Olá! Quero ativar/alterar minha assinatura do ZapAI${orgLabel} no plano ${plan.name} (${plan.leadRangeLabel} — ciclo ${cycleLabel}).`;
+    return `https://wa.me/5511962566086?text=${encodeURIComponent(msg)}`;
+  };
 
   const handleOpenCheckout = (plan) => {
     setCheckoutModal(plan);
@@ -623,7 +631,7 @@ export default function Settings() {
               <div className="bg-gradient-to-br from-[var(--clr-primary)]/12 via-[var(--bg-surface)] to-[var(--clr-info)]/8 border border-[var(--clr-primary)]/25 rounded-2xl p-6">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
-                    <div className="flex items-center gap-2 mb-2">
+                    <div className="flex items-center gap-2 mb-2 flex-wrap">
                       <span className="badge badge-brand text-[10px]">Assinatura da Organização</span>
                       <span className={`badge text-[10px] ${
                         ["ativo", "active"].includes(billingData?.tenant?.status || tenant?.status)
@@ -640,6 +648,9 @@ export default function Settings() {
                               ? "Assinatura Ativa"
                               : (tenant?.status?.toUpperCase() || "Pendente")}
                       </span>
+                      {isConciergeBilling && (
+                        <span className="badge badge-warning text-[10px]">Checkout automático: Em breve</span>
+                      )}
                     </div>
                     <h2 className="text-[var(--text-primary)] font-black text-2xl font-display flex items-center gap-2 flex-wrap">
                       Plano {usage.planName}
@@ -731,6 +742,29 @@ export default function Settings() {
               </div>
 
               {/* Plan Selector Header + Cycle Toggle */}
+              {isConciergeBilling && (
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="badge badge-warning text-[10px]">Checkout automático: Em breve</span>
+                      <span className="text-xs font-bold text-[var(--text-primary)]">Contratação assistida com ativação imediata</span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      O pagamento automático online por Asaas/Stripe está em ativação. Escolha um plano abaixo para ativar ou fazer upgrade agora mesmo pelo WhatsApp oficial da ZapAI.
+                    </p>
+                  </div>
+                  <a
+                    href="https://wa.me/5511962566086?text=Ol%C3%A1!%20Quero%20ativar%20ou%20fazer%20upgrade%20do%20meu%20plano%20no%20ZapAI."
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary text-xs py-2.5 px-4 shrink-0 inline-flex items-center justify-center gap-1.5"
+                  >
+                    Ativar via WhatsApp
+                    <ExternalLink size={13} />
+                  </a>
+                </div>
+              )}
+
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
                 <div>
                   <h3 className="text-[var(--text-primary)] font-bold text-lg">
@@ -847,7 +881,25 @@ export default function Settings() {
                         </ul>
                       </div>
 
-                      {isCustom ? (
+                      {isConciergeBilling ? (
+                        <a
+                          href={buildConciergeWhatsAppUrl(plan)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all inline-flex items-center justify-center gap-1.5 ${
+                            isCustom
+                              ? "bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 hover:bg-purple-500/25"
+                              : isCurrent
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25"
+                                : plan.popular
+                                  ? "bg-cyan-500 text-slate-950 hover:bg-cyan-400 shadow"
+                                  : "btn-primary"
+                          }`}
+                        >
+                          {isCustom ? "Cotar Enterprise no WhatsApp" : isCurrent ? "Renovar / Alterar no WhatsApp" : "Contratar via WhatsApp"}
+                          <ExternalLink size={12} />
+                        </a>
+                      ) : isCustom ? (
                         <div className="space-y-2">
                           <button
                             type="button"
@@ -1037,19 +1089,22 @@ export default function Settings() {
               {storageError && <p role="alert" className="text-xs text-amber-600">{storageError}</p>}
 
               {[
-                { id: "newConversation", label: "Novos contatos", description: "Avise quando um cliente for adicionado ao CRM" },
-                { id: "newMessages", label: "Mensagens recebidas", description: "Mostre as novas mensagens recebidas dos clientes no WhatsApp" },
-                { id: "alerts", label: "Alertas do sistema", description: "Avise quando não for possível atualizar as notificações" },
-                { id: "dailyReport", label: "Relatório diário · Em breve", description: "Envio de resumo por e-mail ainda não disponível", disabled: true },
-                { id: "weeklyInsights", label: "Insights semanais · Em breve", description: "Envio de análises semanais ainda não disponível", disabled: true },
+                { id: "newConversation", label: "Novos contatos", description: "Avise no sininho do painel quando um cliente for adicionado ao CRM" },
+                { id: "newMessages", label: "Mensagens recebidas", description: "Mostre no sininho as novas mensagens recebidas dos clientes no WhatsApp" },
+                { id: "alerts", label: "Alertas do sistema", description: "Avise no sininho quando não for possível atualizar as notificações" },
+                { id: "dailyReport", label: "Relatório diário por e-mail / WhatsApp", description: "Envio automático de resumo diário ainda não disponível", disabled: true },
+                { id: "weeklyInsights", label: "Insights semanais automáticos", description: "Envio de análises semanais de conversão ainda não disponível", disabled: true },
               ].map(n => (
                 <SettingRow key={n.id} label={n.label} description={n.description}>
-                  <Toggle
-                    label={n.label}
-                    disabled={n.disabled}
-                    checked={Boolean(notifications[n.id])}
-                    onChange={v => updatePreference(n.id, v)}
-                  />
+                  <div className="flex items-center gap-2">
+                    {n.disabled && <span className="badge badge-warning text-[10px]">Em breve</span>}
+                    <Toggle
+                      label={n.label}
+                      disabled={n.disabled}
+                      checked={Boolean(notifications[n.id])}
+                      onChange={v => updatePreference(n.id, v)}
+                    />
+                  </div>
                 </SettingRow>
               ))}
             </div>
@@ -1093,16 +1148,16 @@ export default function Settings() {
                 <h3 className="text-[13px] font-bold uppercase tracking-widest mb-4 text-[var(--clr-danger)]">
                   Zona de Risco
                 </h3>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <p className="text-[13px] font-semibold text-[var(--text-primary)]">Encerramento de Conta</p>
                     <p className="text-[11px] mt-0.5 text-[var(--text-muted)]">
-                      Para solicitar a exclusão de conta e remoção de dados conforme a LGPD, contate o DPO/Privacidade.
+                      Para solicitar a exclusão de conta e remoção de dados conforme a LGPD, envie solicitação para <strong>fjrcs2003@hotmail.com</strong>.
                     </p>
                   </div>
                   <a
-                    href="mailto:privacidade@zapai.com.br?subject=Solicitacao%20Exclusao%20Conta%20LGPD"
-                    className="px-4 py-2 rounded-xl text-[12px] font-bold transition-all hover:opacity-80 bg-[var(--clr-danger)]/10 text-[var(--clr-danger)] border border-[var(--clr-danger)]/20"
+                    href="mailto:fjrcs2003@hotmail.com?subject=Solicitacao%20Exclusao%20Conta%20LGPD"
+                    className="px-4 py-2 rounded-xl text-[12px] font-bold transition-all hover:opacity-80 bg-[var(--clr-danger)]/10 text-[var(--clr-danger)] border border-[var(--clr-danger)]/20 shrink-0 self-start sm:self-center"
                   >
                     Solicitar Exclusão
                   </a>
@@ -1114,6 +1169,33 @@ export default function Settings() {
           {/* API Keys */}
           {activeSection === "api" && (
             <div className="space-y-4 animate-fade-scale">
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-medium)] rounded-2xl p-6 space-y-5">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[var(--clr-primary)]/10">
+                      <Key size={18} className="text-[var(--clr-primary)]" />
+                    </div>
+                    <div>
+                      <h2 className="text-[var(--text-primary)] font-bold text-base">Chaves de API Pública (REST)</h2>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Tokens de acesso programático para integrar ERPs, CRMs externos e automações próprias
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="badge badge-warning text-[10px]">Em breve</span>
+                    <button
+                      type="button"
+                      disabled
+                      title="Geração de chaves REST pública disponível em breve"
+                      className="btn-primary text-xs opacity-50 cursor-not-allowed"
+                    >
+                      Gerar Chave de API
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="bg-[var(--bg-surface)] border border-[var(--border-medium)] rounded-2xl p-6">
                 <div className="flex items-center justify-between mb-5">
                   <div className="flex items-center gap-3">
@@ -1121,9 +1203,9 @@ export default function Settings() {
                       <Key size={18} className="text-[var(--clr-primary)]" />
                     </div>
                     <div>
-                      <h2 className="text-[var(--text-primary)] font-bold text-base">API Pública REST & Webhooks de Pagamento</h2>
+                      <h2 className="text-[var(--text-primary)] font-bold text-base">Webhooks Oficiais do Sistema</h2>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        Endpoints oficiais para integração de cobrança e webhooks
+                        Endpoints técnicos ativos para callback da Meta Cloud API e gateways de pagamento
                       </p>
                     </div>
                   </div>
@@ -1202,7 +1284,13 @@ export default function Settings() {
             <div className="flex items-center justify-between">
               <div>
                 <span className="badge badge-brand text-[10px] mb-1">
-                  {billingProvider === "asaas" ? "Checkout Asaas (PIX / Boleto / Cartão)" : billingProvider === "sandbox" ? "Checkout Sandbox" : "Stripe Checkout Oficial"}
+                  {isConciergeBilling || checkoutResult?.assistedCheckoutRequired
+                    ? "Checkout automático: Em breve"
+                    : billingProvider === "asaas"
+                      ? "Checkout Asaas (PIX / Boleto / Cartão)"
+                      : billingProvider === "sandbox"
+                        ? "Checkout Sandbox"
+                        : "Stripe Checkout Oficial"}
                 </span>
                 <h3 className="font-bold text-lg text-[var(--text-primary)]">
                   Assinar Plano {checkoutModal.name} ({checkoutModal.leadRangeLabel})
@@ -1225,7 +1313,32 @@ export default function Settings() {
               </div>
             )}
 
-            {!checkoutResult ? (
+            {!checkoutResult && isConciergeBilling ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-2">
+                  <span className="badge badge-warning text-[10px]">Checkout automático: Em breve</span>
+                  <p className="text-xs text-[var(--text-primary)] font-semibold">
+                    Ativação imediata assistida via WhatsApp Oficial
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    Pagamento automático online em ativação. Finalize sua assinatura do plano <strong>{checkoutModal.name}</strong> ({billingCycle === "annual" ? "Anual" : "Mensal"}) pelo nosso WhatsApp oficial.
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button type="button" onClick={() => setCheckoutModal(null)} className="btn-ghost text-xs py-2.5 px-4">
+                    Fechar
+                  </button>
+                  <a
+                    href={buildConciergeWhatsAppUrl(checkoutModal)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary text-xs py-2.5 px-5 inline-flex items-center gap-1.5"
+                  >
+                    Finalizar no WhatsApp Oficial <ExternalLink size={13} />
+                  </a>
+                </div>
+              </div>
+            ) : !checkoutResult ? (
               <form onSubmit={handleStartCheckout} className="space-y-4">
                 <div className="p-4 rounded-xl bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] flex items-center justify-between">
                   <div>
@@ -1307,6 +1420,31 @@ export default function Settings() {
                   </button>
                 </div>
               </form>
+            ) : checkoutResult.assistedCheckoutRequired ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-2">
+                  <span className="badge badge-warning text-[10px]">Checkout automático: Em breve</span>
+                  <p className="text-xs text-[var(--text-primary)] font-semibold">
+                    {checkoutResult.message || "Pagamento automático online em ativação."}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Plano selecionado: <strong>{checkoutModal.name}</strong> ({checkoutModal.leadRangeLabel} · {billingCycle === "annual" ? "Anual" : "Mensal"}).
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button type="button" onClick={() => setCheckoutModal(null)} className="btn-ghost text-xs py-2.5 px-4">
+                    Fechar
+                  </button>
+                  <a
+                    href={checkoutResult.contactUrl || buildConciergeWhatsAppUrl(checkoutModal)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary text-xs py-2.5 px-5 inline-flex items-center gap-1.5"
+                  >
+                    Finalizar no WhatsApp Oficial <ExternalLink size={13} />
+                  </a>
+                </div>
+              </div>
             ) : (
               <div className="space-y-4">
                 {checkoutResult.confirmed ? (

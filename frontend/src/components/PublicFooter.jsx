@@ -68,8 +68,13 @@ export default function PublicFooter() {
               </Link>
             </li>
             <li>
-              <a href="mailto:contato@zapai.com.br" className="hover:text-white transition-colors">
-                Contato
+              <a
+                href="https://wa.me/5511962566086?text=Ol%C3%A1!%20Gostaria%20de%20falar%20com%20a%20equipe%20ZapAI."
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white transition-colors"
+              >
+                WhatsApp Comercial
               </a>
             </li>
           </ul>
@@ -99,7 +104,7 @@ export default function PublicFooter() {
           <Link to="/privacidade" className="hover:text-white transition-colors">
             Privacidade
           </Link>
-          <a href="mailto:contato@zapai.com.br" className="hover:text-white transition-colors">
+          <a href="mailto:fjrcs2003@hotmail.com" className="hover:text-white transition-colors">
             Contato
           </a>
         </div>

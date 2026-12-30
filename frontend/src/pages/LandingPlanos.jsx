@@ -51,7 +51,7 @@ const PLANS_DATA = [
     popular: true,
     features: [
       "De 151 até 300 leads ativos no CRM & WhatsApp",
-      "1 número de WhatsApp Oficial + até 3 operadores",
+      "1 número de WhatsApp Oficial (multi-operadores em breve)",
       "IA Multimodal (Texto, Áudio e Leitura de Imagens)",
       "Memória de Longo Prazo automática por cliente",
       "Treinamento com PDF, DOCX e importação de Site",
@@ -74,7 +74,7 @@ const PLANS_DATA = [
     popular: false,
     features: [
       "De 301 até 500 leads ativos no CRM & WhatsApp",
-      "Até 2 números de WhatsApp Oficial + 10 operadores",
+      "WhatsApp Oficial Meta Cloud (2º número e 10 operadores em breve)",
       "Análise Comercial IA (Lead Score, Sentimento e 5 Passos)",
       "Memória Contínua + RAG Vetorial de Alta Precisão",
       "Simulador Sandbox de Treinamento em Tempo Real",
@@ -105,15 +105,15 @@ const COMPARISON_ROWS = [
     feature: "Números de WhatsApp Oficial",
     starter: "1 número",
     growth: "1 número",
-    pro: "Até 2 números",
-    enterprise: "Múltiplos números",
+    pro: "Até 2 números (em breve)",
+    enterprise: "Múltiplos (sob demanda)",
   },
   {
     feature: "Atendentes na Equipe",
     starter: "1 operador",
-    growth: "Até 3 operadores",
-    pro: "Até 10 operadores",
-    enterprise: "Ilimitados",
+    growth: "Até 3 (multi-equipe em breve)",
+    pro: "Até 10 (multi-equipe em breve)",
+    enterprise: "Ilimitados (em breve)",
   },
   {
     feature: "Capacidade Diária de IA",
@@ -659,10 +659,12 @@ export default function LandingPlanos() {
                 Nosso time comercial ajuda você a escolher a faixa ideal de leads para o seu negócio.
               </p>
               <a
-                href="mailto:contato@zapai.com.br"
+                href="https://wa.me/5511962566086?text=Ol%C3%A1!%20Preciso%20de%20ajuda%20para%20dimensionar%20meu%20plano%20no%20ZapAI."
+                target="_blank"
+                rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-800"
               >
-                Falar com especialista ZapAI
+                Falar com especialista no WhatsApp
                 <ArrowRight size={13} />
               </a>
             </div>

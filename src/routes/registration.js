@@ -4,18 +4,52 @@ const db = require('../utils/database')();
 const registrationUtils = require('../utils/registration');
 const { criarToken, credentialVersion } = require('../middleware/authMiddleware');
 const { rateLimit } = require('../middleware/requestProtection');
-router.use(['/session', '/resend', '/recover', '/reset-password'], rateLimit({ limit: 15, windowMs: 15 * 60000 }));
-router.get('/config', async (req, res) => {
+
+const AUTH_SETTINGS_CACHE_TTL_MS = 5 * 60 * 1000;
+let googleAuthCache = { value: false, expiresAt: 0 };
+
+async function resolveGoogleAuthEnabled() {
+  const now = Date.now();
+  if (googleAuthCache.expiresAt > now) {
+    return googleAuthCache.value;
+  }
+
+  const isTest = process.env.TEST_MODE === '1' || process.env.TEST_MODE === 'true';
+  if (isTest && process.env.TEST_AUTH_SETTINGS_FETCH !== 'true') {
+    return false;
+  }
+
   try {
-    registrationUtils.authClient();
     const settingsResponse = await fetch(process.env.SUPABASE_URL + '/auth/v1/settings', {
-      headers: { apikey: process.env.SUPABASE_ANON_KEY }, signal: AbortSignal.timeout(8000),
+      headers: { apikey: process.env.SUPABASE_ANON_KEY },
+      signal: AbortSignal.timeout(4000),
     });
     if (!settingsResponse.ok) throw new Error('Auth settings unavailable');
     const settings = await settingsResponse.json();
-    res.json({ url: process.env.SUPABASE_URL, key: process.env.SUPABASE_ANON_KEY, redirectTo: process.env.AUTH_REDIRECT_URL, googleEnabled: settings.external?.google === true });
+    const enabled = Boolean(settings?.external?.google);
+    googleAuthCache = { value: enabled, expiresAt: now + AUTH_SETTINGS_CACHE_TTL_MS };
+    return enabled;
+  } catch (_) {
+    // Fallback seguro em erro/timeout sem quebrar o cadastro por e-mail
+    return false;
   }
-  catch (_) { res.status(503).json({ error: 'Cadastro com Google e confirmação por e-mail aguardam configuração.' }); }
+}
+
+router.use(['/session', '/resend', '/recover', '/reset-password'], rateLimit({ limit: 15, windowMs: 15 * 60000 }));
+router.get('/config', async (_req, res) => {
+  try {
+    registrationUtils.authClient();
+    const googleAuthEnabled = await resolveGoogleAuthEnabled();
+    res.json({
+      url: process.env.SUPABASE_URL,
+      key: process.env.SUPABASE_ANON_KEY,
+      redirectTo: process.env.AUTH_REDIRECT_URL,
+      googleEnabled: googleAuthEnabled,
+      googleAuthEnabled,
+    });
+  } catch (_) {
+    res.status(503).json({ error: 'Cadastro com Google e confirmação por e-mail aguardam configuração.' });
+  }
 });
 router.post('/register', async (req, res) => {
   let profile;
@@ -97,4 +131,7 @@ for (const path of ['/resend', '/recover']) router.post(path, async (req, res) =
     res.json({ message: 'Se houver uma conta elegível, você receberá um link por e-mail.' });
   } catch (_) { res.status(503).json({ error: 'Envio de e-mail indisponível.' }); }
 });
+router._clearAuthConfigCache = () => {
+  googleAuthCache = { value: false, expiresAt: 0 };
+};
 module.exports = router;
