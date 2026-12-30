@@ -26,13 +26,15 @@ function createWhatsAppQueue({ db, normalizePhone, prepare, send, onMessage, onO
         const channel = value?.metadata?.phone_number_id;
         if (typeof channel !== "string" || !channel) continue;
         for (const original of value.messages || []) {
-          if (typeof original.id !== "string" || !original.id || typeof original.from !== "string" || !original.from) continue;
+          if (typeof original?.id !== "string" || !original.id || typeof original.from !== "string" || !original.from) continue;
+          const phone = normalizePhone(original.from);
+          if (!phone) continue;
           const contact = (value.contacts || []).find(item => item.wa_id === original.from) ||
             (value.contacts?.length === 1 ? value.contacts[0] : null);
           const { id, from, type, text, audio, image, document, location, interactive, button, reaction } = original;
           events.push({
             channel,
-            phone: normalizePhone(from),
+            phone,
             debounce_ms: type === "audio" ? 16000 : debounceMs,
             payload: {
               channel,
@@ -85,11 +87,12 @@ function createWhatsAppQueue({ db, normalizePhone, prepare, send, onMessage, onO
     }
 
     async function finish(outcomes, retrySeconds = null) {
-      if (leaseLost) return;
+      if (leaseLost) return false;
       const completed = await rpc("finish_whatsapp_turn", {
         ...lease, p_outcomes: outcomes, p_retry_seconds: retrySeconds,
       });
       if (completed && retrySeconds === null) onOutcomes(turn, outcomes);
+      return completed;
     }
 
     let outcomes = turn.reply_outcomes;
@@ -124,13 +127,13 @@ function createWhatsAppQueue({ db, normalizePhone, prepare, send, onMessage, onO
           break;
         }
         if (outgoing.action === "done" || outgoing.action === "stop") {
-          const delivered = outgoing.action === "done";
-          await finish(outcomes.map(outcome => outcome.status === "awaiting_send" ? {
+          const accepted = outgoing.action === "done";
+          const completed = await finish(outcomes.map(outcome => outcome.status === "awaiting_send" ? {
             ...outcome,
-            status: delivered || outgoing.reason === "human_takeover" ? "answered" : "failed",
-            reason: delivered ? outcome.reason : outgoing.reason || "send_failed",
+            status: accepted || outgoing.reason === "human_takeover" ? "answered" : "failed",
+            reason: accepted ? outcome.reason : outgoing.reason || "send_failed",
           } : outcome));
-          if (delivered && afterSend) await afterSend();
+          if (completed && accepted && afterSend) await afterSend();
           break;
         }
         // The provider call is never replayed when its acceptance is uncertain.

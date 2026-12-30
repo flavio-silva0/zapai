@@ -23,10 +23,15 @@ create table if not exists public.whatsapp_outbox (
 );
 alter table public.whatsapp_outbox alter column turn_id drop not null;
 alter table public.whatsapp_outbox add column if not exists manual_request_id uuid;
+alter table public.whatsapp_outbox add column if not exists updated_at timestamptz not null default now();
 create unique index if not exists whatsapp_outbox_manual_request
   on public.whatsapp_outbox(tenant_id, manual_request_id) where manual_request_id is not null;
 create index if not exists whatsapp_outbox_patient_sending
   on public.whatsapp_outbox(tenant_id, patient_id) where state = 'sending';
+create index if not exists whatsapp_outbox_attention
+  on public.whatsapp_outbox(tenant_id, updated_at desc) where state in ('sending', 'unknown', 'failed');
+create index if not exists whatsapp_outbox_delivery_failed
+  on public.whatsapp_outbox(tenant_id, updated_at desc) where delivery_status = 'failed';
 alter table public.whatsapp_outbox enable row level security;
 revoke all on public.whatsapp_outbox from public, anon, authenticated;
 grant all on public.whatsapp_outbox to service_role;
@@ -80,7 +85,8 @@ begin
     if outgoing.confirmation_until > clock_timestamp() then
       return jsonb_build_object('action', 'wait');
     end if;
-    update public.whatsapp_outbox set state = 'unknown', last_error = 'meta_acceptance_unknown' where id = outgoing.id;
+    update public.whatsapp_outbox set state = 'unknown', last_error = 'meta_acceptance_unknown', updated_at = clock_timestamp()
+      where id = outgoing.id;
     outgoing.state := 'unknown';
     outgoing.last_error := 'meta_acceptance_unknown';
   end if;
@@ -97,14 +103,14 @@ begin
       return jsonb_build_object('action', 'wait');
     else
       update public.whatsapp_outbox set state = 'sending',
-        attempts = attempts + 1, confirmation_until = clock_timestamp() + interval '2 minutes'
+        attempts = attempts + 1, confirmation_until = clock_timestamp() + interval '2 minutes', updated_at = clock_timestamp()
         where id = outgoing.id returning * into outgoing;
       return jsonb_build_object('action', 'send', 'id', outgoing.id, 'body', outgoing.body,
         'channel', outgoing.channel_id, 'patient_id', outgoing.patient_id, 'attempts', outgoing.attempts);
     end if;
   end if;
 
-  update public.whatsapp_outbox set state = 'cancelled', last_error = outgoing.last_error, body = null
+  update public.whatsapp_outbox set state = 'cancelled', last_error = outgoing.last_error, body = null, updated_at = clock_timestamp()
     where turn_id = p_turn and state = 'pending';
   return jsonb_build_object('action', 'stop', 'reason', outgoing.last_error);
 end;
@@ -128,7 +134,7 @@ begin
     values (outgoing.tenant_id, outgoing.patient_id, outgoing.body,
       case when outgoing.manual_request_id is null then 'bot' else 'human' end) returning * into persisted;
   update public.whatsapp_outbox set state = 'accepted', provider_wamid = p_wamid, message_id = persisted.id,
-    body = null, last_error = null where id = p_id;
+    body = null, last_error = null, updated_at = clock_timestamp() where id = p_id;
   return jsonb_build_object('accepted', true, 'message', to_jsonb(persisted) - 'whatsapp_inbound_id');
 end;
 $$;
@@ -147,10 +153,11 @@ begin
   if outgoing.state <> 'sending' then return null; end if;
   if p_retry_seconds is not null then
     update public.whatsapp_outbox set state = 'pending', confirmation_until = null, last_error = p_reason,
+      updated_at = clock_timestamp(),
       ready_at = clock_timestamp() + least(greatest(p_retry_seconds, 1), 300) * interval '1 second' where id = p_id;
     return jsonb_build_object('retry', true);
   end if;
-  update public.whatsapp_outbox set state = 'failed', body = null, last_error = p_reason where id = p_id;
+  update public.whatsapp_outbox set state = 'failed', body = null, last_error = p_reason, updated_at = clock_timestamp() where id = p_id;
   return jsonb_build_object('failed', true);
 end;
 $$;
@@ -176,7 +183,7 @@ declare
   receipt jsonb;
   ranks text[] := array['sent','failed','delivered','read'];
 begin
-  if not p_status = any(ranks) then return null; end if;
+  if p_status is null or not p_status = any(ranks) then return null; end if;
   select * into outgoing from public.whatsapp_outbox
     where channel_id = p_channel and (provider_wamid = p_wamid or id = p_id)
     order by (provider_wamid = p_wamid) desc nulls last limit 1 for update;
@@ -185,7 +192,8 @@ begin
   if receipt is null then return null; end if;
   if array_position(ranks, p_status) > coalesce(array_position(ranks, outgoing.delivery_status), 0) then
     update public.whatsapp_outbox set delivery_status = p_status,
-      last_error = case when p_status = 'failed' then coalesce('meta_delivery_failed:' || p_error, 'meta_delivery_failed') end
+      last_error = case when p_status = 'failed' then coalesce('meta_delivery_failed:' || p_error, 'meta_delivery_failed') end,
+      updated_at = clock_timestamp()
       where id = outgoing.id;
   end if;
   return receipt;
@@ -215,7 +223,8 @@ begin
       return jsonb_build_object('action', 'conflict');
     end if;
     if outgoing.state = 'sending' and outgoing.confirmation_until <= clock_timestamp() then
-      update public.whatsapp_outbox set state = 'unknown', last_error = 'meta_acceptance_unknown' where id = outgoing.id;
+      update public.whatsapp_outbox set state = 'unknown', last_error = 'meta_acceptance_unknown', updated_at = clock_timestamp()
+        where id = outgoing.id;
       outgoing.state := 'unknown';
     end if;
     if outgoing.state in ('unknown', 'failed') then
@@ -243,7 +252,8 @@ begin
     if not found then return jsonb_build_object('action', 'conflict'); end if;
   end if;
   update public.whatsapp_outbox set state = 'sending', attempts = attempts + 1,
-    confirmation_until = clock_timestamp() + interval '2 minutes' where id = outgoing.id returning * into outgoing;
+    confirmation_until = clock_timestamp() + interval '2 minutes', updated_at = clock_timestamp()
+    where id = outgoing.id returning * into outgoing;
   return jsonb_build_object('action', 'send', 'id', outgoing.id, 'attempts', outgoing.attempts);
 end;
 $$;

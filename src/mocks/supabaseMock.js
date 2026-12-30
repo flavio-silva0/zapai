@@ -19,6 +19,7 @@ const tenants = [
 const users_whatsapp = [];
 const messages = [];
 const whatsapp_message_processing = [];
+const whatsapp_outbox = [];
 const billing_invoices = [];
 const billing_webhook_events = [];
 const account_profiles = [];
@@ -53,6 +54,7 @@ function tableRows(table) {
   if (table === "users_whatsapp") return users_whatsapp;
   if (table === "messages") return messages;
   if (table === "whatsapp_message_processing") return whatsapp_message_processing;
+  if (table === "whatsapp_outbox") return whatsapp_outbox;
   if (table === "billing_invoices") return billing_invoices;
   if (table === "billing_webhook_events") return billing_webhook_events;
   if (table === "account_profiles") return account_profiles;
@@ -367,6 +369,7 @@ function reset() {
   users_whatsapp.length = 0;
   messages.length = 0;
   whatsapp_message_processing.length = 0;
+  whatsapp_outbox.length = 0;
   billing_invoices.length = 0;
   billing_webhook_events.length = 0;
   account_profiles.length = 0;
@@ -393,6 +396,7 @@ module.exports = {
   users,
   users_whatsapp,
   whatsapp_message_processing,
+  whatsapp_outbox,
   billing_invoices,
   billing_webhook_events,
   account_profiles,

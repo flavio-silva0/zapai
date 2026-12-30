@@ -25,6 +25,35 @@ const AI_BLOCK_LABELS = {
   [AI_BLOCK.TENANT_CANCELLED]: 'A assinatura estava cancelada.',
 };
 
+async function loadWhatsAppSendAlerts(db, tenantId, now) {
+  const list = () => db.from('whatsapp_outbox')
+    .select('id, patient_id, state, delivery_status, confirmation_until, updated_at')
+    .eq('tenant_id', tenantId);
+  const [dispatch, delivery] = await Promise.all([
+    list().in('state', ['sending', 'unknown', 'failed']).order('updated_at', { ascending: false }).limit(25),
+    list().eq('delivery_status', 'failed').order('updated_at', { ascending: false }).limit(25),
+  ]);
+  const cutoff = now - 30 * 86400000;
+  return [...(dispatch.data || []), ...(delivery.data || [])].flatMap(row => {
+    const timestamp = Date.parse(row.updated_at);
+    if (!row.patient_id || !(timestamp >= cutoff && timestamp <= now)) return [];
+    if (row.state === 'sending' && !(Date.parse(row.confirmation_until) <= now)) return [];
+    const unknown = row.state === 'sending' || row.state === 'unknown';
+    return [{
+      id: `alert:whatsapp_send:${row.id}`,
+      type: 'channelAlert',
+      severity: 'critical',
+      title: unknown ? 'Envio WhatsApp sem confirmação' : 'Falha no envio pelo WhatsApp',
+      text: unknown
+        ? 'Confira a conversa no WhatsApp antes de reenviar a mensagem.'
+        : 'Abra a conversa para verificar a mensagem e decidir como continuar o atendimento.',
+      created_at: row.updated_at,
+      patient_id: row.patient_id,
+      href: `/painel/chat?patientId=${encodeURIComponent(row.patient_id)}`,
+    }];
+  });
+}
+
 function resolveDailyAiLimit(tenant) {
   if (!tenant) return 0;
   if (tenant.status === 'trial') return DAILY_AI_LIMITS.trial;
@@ -214,6 +243,9 @@ router.get('/', requireAuth, async (req, res) => {
             patient_id: row.patient_id,
             href: `/painel/chat?patientId=${encodeURIComponent(row.patient_id)}`,
           });
+        }
+        if (process.env.WHATSAPP_DURABLE_QUEUE === 'true') {
+          operationalAlerts.push(...await loadWhatsAppSendAlerts(db, tenantId, Date.now()));
         }
       } catch (_) {
         operationalAlerts = [];

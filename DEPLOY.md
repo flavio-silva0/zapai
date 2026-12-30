@@ -52,6 +52,20 @@ Execute no **Supabase SQL Editor** na ordem:
 
 ---
 
+### Fila durável do WhatsApp
+
+Depois de autorizado o rollout, aplique na ordem `scripts/migration-whatsapp-durable-inbox.sql` e `scripts/migration-whatsapp-durable-outbox.sql`. O caminho usa `WHATSAPP_DURABLE_QUEUE=true` e inicia os consumidores no processo de `npm start`. Faça a troca com todas as réplicas do webhook na mesma configuração, após drenar o trabalho já aceito pelo fluxo em memória. Verifique `/health/ready` depois da troca. Os registros legados sem payload preservado continuam disponíveis para auditoria, mas não podem ser recuperados pela fila. Antes de um rollback, drene ou acompanhe as entradas e saídas já persistidas.
+
+- O webhook confirma HTTP 200 após persistir o lote e devolve 503 se o armazenamento falhar. Eventos de números sem tenant configurado são reconhecidos e ignorados.
+- Cada contato tem um turno em execução por vez. Um processo interrompido libera o turno para retomada quando a reserva expira. O processamento recupera o plano de saída já gravado e pula balões aceitos. O enriquecimento de memória e o avanço do Kanban são efeitos do processo ativo e podem faltar após uma interrupção.
+- HTTP 429 da Meta permite nova tentativa automática em envios do bot, com limite de tentativas. Em timeout, queda de conexão ou resposta de erro ambígua, o worker aguarda confirmação por até dois minutos. Depois desse prazo sinaliza envio sem confirmação e cancela balões pendentes desse turno. Um callback tardio pode conciliar o balão individual no CRM.
+- No envio humano, o painel mantém o mesmo `requestId` enquanto o atendente repete a tentativa no mesmo formulário. Clientes da API podem informar esse UUID no corpo de `POST /api/patients/:id/send`. O envio humano pausa o bot antes de iniciar e espera uma saída automática que já esteja em andamento. Depois de um envio inconclusivo, confira a conversa no WhatsApp antes de gerar uma nova tentativa.
+- Use `whatsapp_turns` para acompanhar a idade da fila e reservas expiradas. Consulte `whatsapp_outbox.state` para aceitação e `delivery_status` para entrega. As notificações do painel linkam falhas e envios sem confirmação ao contato. O payload bruto de entrada é limpo ao concluir o turno. O texto de saída é limpo após aceitação ou rejeição definitiva, e pode ficar retido em um envio sem confirmação para permitir conciliação tardia.
+
+O WAMID e o campo `biz_opaque_callback_data` correlacionam callbacks ao balão enviado. Valide essa correlação com tráfego de homologação antes de ativar no canal de produção. [Referência da Meta para status de mensagem](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status/).
+
+---
+
 ## 3. Supabase Auth, SMTP e URLs de Retorno
 
 1. **Authentication → URL Configuration**:

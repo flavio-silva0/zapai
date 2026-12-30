@@ -104,6 +104,24 @@ const { app, enviarMensagemMeta } = require('../src/index');
     await assert.rejects(enviarMensagemMeta('5511955555555', 'Teste', {
       phone_number_id: 'TEST_PHONE_ID', wa_access_token: 'synthetic-token',
     }), { code: 'META_AUTH_ERROR', message: 'Token Meta inválido ou expirado.' });
+    const tenantForSend = { phone_number_id: 'TEST_PHONE_ID', wa_access_token: 'synthetic-token' };
+    const outboxId = '00000000-0000-0000-0000-000000000042';
+    let sends = 0;
+    axios.post = async (_url, payload) => {
+      sends++;
+      assert.equal(payload.biz_opaque_callback_data, `zapai:${outboxId}`);
+      throw Object.assign(new Error('ambiguous timeout'), { code: 'ECONNABORTED' });
+    };
+    await assert.rejects(enviarMensagemMeta('5511955555555', 'Teste', tenantForSend, { outboxId }),
+      { code: 'META_ACCEPTANCE_UNKNOWN' });
+    assert.equal(sends, 1);
+    axios.post = async () => {
+      sends++;
+      throw Object.assign(new Error('explicit rate limit'), { response: { status: 429, headers: { 'retry-after': '12' } } });
+    };
+    await assert.rejects(enviarMensagemMeta('5511955555555', 'Teste', tenantForSend, { outboxId }),
+      { code: 'META_RATE_LIMIT', retrySeconds: 12 });
+    assert.equal(sends, 2, 'retry is left to the durable worker');
   } finally {
     axios.post = originalPost;
     process.env.TEST_MODE = 'true';

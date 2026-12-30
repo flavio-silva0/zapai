@@ -36,6 +36,19 @@ const { router, buildNotifications, buildOperationalAlerts } = require('../src/r
     assert.equal(data.notifications.length, 2);
     assert.ok(!JSON.stringify(data).includes('Segredo B'));
     assert.ok(!JSON.stringify(data).includes('Cliente B'));
+    process.env.WHATSAPP_DURABLE_QUEUE = 'true';
+    const expired = new Date(Date.now() - 180000).toISOString();
+    await db.from('whatsapp_outbox').insert([
+      { id: 'from-a', tenant_id: 1, patient_id: 1, state: 'sending', confirmation_until: expired, updated_at: now },
+      { id: 'from-b', tenant_id: 2, patient_id: 2, state: 'unknown', updated_at: now },
+      { id: 'accepted-a', tenant_id: 1, patient_id: 1, state: 'accepted', delivery_status: 'failed', updated_at: now },
+      { id: 'still-pending-a', tenant_id: 1, patient_id: 1, state: 'sending', confirmation_until: new Date(Date.now() + 60000).toISOString(), updated_at: now },
+    ]);
+    const withOutbox = await (await fetch(url, { headers: { Authorization: `Bearer ${token}` } })).json();
+    const sendAlerts = withOutbox.notifications.filter(item => item.id.startsWith('alert:whatsapp_send:'));
+    assert.deepEqual(sendAlerts.map(item => item.id).sort(), ['alert:whatsapp_send:accepted-a', 'alert:whatsapp_send:from-a']);
+    assert.ok(sendAlerts.every(item => item.patient_id === 1 && item.href === '/painel/chat?patientId=1'));
+    delete process.env.WHATSAPP_DURABLE_QUEUE;
     // Resolve contact names outside the latest 100 contacts without broadening tenant scope.
     for (let i = 0; i < 101; i++) db.users_whatsapp.push({ id: 100 + i, tenant_id: 1, nome: 'Recente', created_at: new Date(Date.now() + i).toISOString() });
     const resolved = await (await fetch(url, { headers: { Authorization: `Bearer ${token}` } })).json();

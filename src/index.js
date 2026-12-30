@@ -1294,6 +1294,15 @@ app.get(["/health/ready", "/api/health/ready"], async (_req, res) => {
   try {
     const { error } = await supabase.from("tenants").select("id").limit(1);
     if (error) throw error;
+    if (isDurableWhatsAppEnabled()) {
+      const storage = await Promise.all([
+        supabase.from("whatsapp_turns").select("id, reply_outcomes").limit(1),
+        supabase.from("whatsapp_outbox").select("id, manual_request_id, updated_at").limit(1),
+      ]);
+      if (storage.some(result => result.error)) {
+        return res.status(503).json({ ready: false, database: "connected", whatsappQueue: "unavailable" });
+      }
+    }
     res.json({ ready: true, database: "connected" });
   } catch (err) {
     res.status(503).json({ ready: false, database: "disconnected" });
@@ -2204,14 +2213,14 @@ async function sendAndSaveBotMessage({ patient, telefoneUsuario, text, tenant, c
 
 async function sendDurableManualWhatsApp(res, patient, text, requestId) {
   const channel = patient.tenants;
-  if (!channel?.phone_number_id || !channel.wa_access_token) {
-    return res.status(422).json({ error: "Configure o canal WhatsApp antes de enviar.", code: "META_NOT_CONFIGURED" });
-  }
   const reservation = {
     p_patient: patient.id, p_tenant: patient.tenant_id, p_request: requestId,
-    p_channel: channel.phone_number_id, p_text: text,
+    p_channel: channel?.wa_access_token ? channel.phone_number_id || null : null, p_text: text,
   };
   const { data: outgoing, error } = await supabase.rpc("reserve_whatsapp_manual_send", reservation);
+  if (outgoing?.action === "missing" && !reservation.p_channel) {
+    return res.status(422).json({ error: "Configure o canal WhatsApp antes de enviar.", code: "META_NOT_CONFIGURED" });
+  }
   if (error || !outgoing || outgoing.action === "missing") {
     return res.status(503).json({ error: "Não foi possível reservar o envio." });
   }

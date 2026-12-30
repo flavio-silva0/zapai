@@ -1,5 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const env = { ...process.env, TEST_MODE: 'true', USE_REAL_GEMINI: 'false',
+  WHATSAPP_DURABLE_QUEUE: 'false',
   NODE_ENV: 'test', JWT_SECRET: 'isolated-test-secret-not-for-production',
   SUPABASE_URL: 'http://127.0.0.1/mock', SUPABASE_SERVICE_KEY: 'mock',
   GEMINI_API_KEY: 'mock', META_APP_SECRET: '', META_VERIFY_TOKEN: 'mock' };
