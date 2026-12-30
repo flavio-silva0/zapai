@@ -27,11 +27,20 @@ const { app } = require('../src/index');
   await db.from('users').update(original).eq('id', 1);
 
   let calls = 0;
-  const provider = { getGenerativeModel: () => ({
-    generateContent: async () => ++calls,
-    embedContent: async () => ++calls,
-    startChat: () => ({ sendMessage: async () => ++calls }),
-  }) };
+  let modelOptions;
+  let turnOptions;
+  let generationInput;
+  const provider = { getGenerativeModel(options) {
+    modelOptions = options;
+    return {
+      generateContent: async input => { generationInput = input; return ++calls; },
+      embedContent: async () => ++calls,
+      startChat: options => {
+        turnOptions = options;
+        return { sendMessage: async () => ++calls };
+      },
+    };
+  } };
   const rpc = db.rpc;
   try {
     db.rpc = async () => ({ data: false });
@@ -43,9 +52,24 @@ const { app } = require('../src/index');
     db.rpc = async () => ({ error: { message: 'database unavailable' } });
     await assert.rejects(model.generateContent('x'), { statusCode: 503 });
     assert.equal(calls, 0);
-    db.rpc = async () => ({ data: true });
+    let reservations = 0;
+    db.rpc = async () => { reservations++; return { data: true }; };
     await model.generateContent('x');
     assert.equal(calls, 1);
+    const capped = quotaModel(provider, 1, { generationConfig: { maxOutputTokens: 3000 } });
+    assert.equal(modelOptions.generationConfig.maxOutputTokens, 2048);
+    await capped.generateContent({ contents: [], generationConfig: { maxOutputTokens: 4500, temperature: 0.25 } });
+    assert.deepEqual(generationInput.generationConfig, { maxOutputTokens: 2048, temperature: 0.25 });
+    await capped.startChat({ generationConfig: { maxOutputTokens: 4500 } }).sendMessage('x');
+    assert.equal(turnOptions.generationConfig.maxOutputTokens, 2048);
+    await capped.startChat({ generationConfig: { maxOutputTokens: 220 } }).sendMessage('x');
+    assert.equal(turnOptions.generationConfig.maxOutputTokens, 220);
+    const prefix = 'x'.repeat(8 * 1024 * 1024);
+    const large = quotaModel(provider, 1, { systemInstruction: prefix });
+    const chat = large.startChat({ history: [{ role: 'user', parts: [{ text: prefix }] }] });
+    await assert.rejects(chat.sendMessage('x'), { statusCode: 413 });
+    assert.equal(calls, 4);
+    assert.equal(reservations, 4, 'oversized chat must be rejected before reserving quota');
   } finally { db.rpc = rpc; }
 
   const server = app.listen(0, '127.0.0.1');

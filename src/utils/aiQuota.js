@@ -13,6 +13,16 @@ const AI_BLOCK = Object.freeze({
   TENANT_CANCELLED: 'ai_blocked:tenant_cancelled',
 });
 const AI_BLOCK_REASONS = Object.values(AI_BLOCK);
+const MAX_INPUT_BYTES = 15 * 1024 * 1024;
+const MAX_OUTPUT_TOKENS = 2048;
+
+function limitGenerationConfig(config, defaultMax = 1024) {
+  const requested = config?.maxOutputTokens;
+  const maxOutputTokens = Number.isInteger(requested) && requested > 0
+    ? Math.min(requested, MAX_OUTPUT_TOKENS)
+    : defaultMax;
+  return { ...config, maxOutputTokens };
+}
 
 async function reserve(tenantId) {
   if (process.env.AI_DISABLED === 'true') throw Object.assign(new Error('IA temporariamente pausada.'), { statusCode: 503, quota: true, code: AI_BLOCK.GLOBAL_PAUSE });
@@ -24,23 +34,40 @@ async function reserve(tenantId) {
 
 // Reserve before EVERY provider attempt: embeddings, retries, repair, memory and chat.
 function quotaModel(client, tenantId, options) {
-  const model = client.getGenerativeModel({ ...options, generationConfig: {
-    ...options.generationConfig,
-    maxOutputTokens: Math.min(options.generationConfig?.maxOutputTokens || 1024, 2048),
-  } });
-  function wrap(target) {
+  const generationConfig = limitGenerationConfig(options.generationConfig);
+  const model = client.getGenerativeModel({ ...options, generationConfig });
+  function wrap(target, history, systemInstruction = options.systemInstruction) {
     return new Proxy(target, {
       get(object, name) {
         const value = object[name];
         if (typeof value !== 'function') return value;
-        if (name === 'startChat') return (...args) => wrap(value.apply(object, args));
+        if (name === 'startChat') {
+          return (chatOptions = {}) => {
+            const config = chatOptions.generationConfig
+              ? limitGenerationConfig(chatOptions.generationConfig, generationConfig.maxOutputTokens)
+              : generationConfig;
+            return wrap(
+              value.call(object, { ...chatOptions, generationConfig: config }),
+              chatOptions.history,
+              chatOptions.systemInstruction
+            );
+          };
+        }
         if (['generateContent', 'embedContent', 'sendMessage'].includes(name)) {
-          return async (...args) => {
-            if (Buffer.byteLength(JSON.stringify(args), 'utf8') > 15 * 1024 * 1024) {
+          return async (input, ...requestOptions) => {
+            if (name === 'generateContent' && input?.generationConfig) {
+              input = { ...input, generationConfig: limitGenerationConfig(input.generationConfig, generationConfig.maxOutputTokens) };
+            }
+            const payload = name === 'embedContent' ? input : {
+              input,
+              history,
+              systemInstruction: input?.systemInstruction === undefined ? systemInstruction : undefined,
+            };
+            if (Buffer.byteLength(JSON.stringify(payload) ?? '', 'utf8') > MAX_INPUT_BYTES) {
               throw Object.assign(new Error('Conteúdo excede o limite de entrada da IA.'), { statusCode: 413 });
             }
             await reserve(typeof tenantId === 'function' ? tenantId() : tenantId);
-            return value.apply(object, args);
+            return value.call(object, input, ...requestOptions);
           };
         }
         return value.bind(object);

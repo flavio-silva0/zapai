@@ -62,7 +62,7 @@ const CONFIG = Object.freeze({
   sandboxTopK: Number(process.env.SANDBOX_TOP_K || 32),
   sandboxHistoryLimit: Number(process.env.SANDBOX_HISTORY_LIMIT || 12),
 
-  magicMaxOutputTokens: Number(process.env.MAGIC_MAX_OUTPUT_TOKENS || 4500),
+  magicMaxOutputTokens: Number(process.env.MAGIC_MAX_OUTPUT_TOKENS || 2048),
   magicTemperature: Number(process.env.MAGIC_TEMPERATURE || 0.25),
   magicTopP: Number(process.env.MAGIC_TOP_P || 0.75),
   magicTopK: Number(process.env.MAGIC_TOP_K || 24),
