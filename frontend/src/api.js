@@ -92,3 +92,21 @@ export async function apiFetch(path, options = {}) {
     }
   }
 }
+
+export function prepareWhatsAppSend(previous, patientId, texto) {
+  if (previous?.patientId === patientId && previous.texto === texto) return previous;
+  return { patientId, texto, requestId: crypto.randomUUID() };
+}
+
+export async function sendWhatsAppMessage({ patientId, texto, requestId }) {
+  const response = await apiFetch(`/api/patients/${patientId}/send`, {
+    method: "POST",
+    body: JSON.stringify({ texto, requestId }),
+  });
+  const data = await response.json().catch(() => null);
+  if (response.ok && data?.id) return data;
+  throw Object.assign(new Error(data?.error || "Falha ao confirmar o envio pelo WhatsApp."), {
+    definitive: [400, 404, 422].includes(response.status) || data?.code === "WA_REQUEST_CONFLICT",
+    aiPaused: data?.aiPaused === true,
+  });
+}

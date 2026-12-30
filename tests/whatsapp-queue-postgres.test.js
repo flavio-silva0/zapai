@@ -84,6 +84,8 @@ const { PGlite } = require("@electric-sql/pglite");
       "select checkpoint_whatsapp_send($1,$2,$3,$4,$5,$6) as value", [turn.id, turn.lease_token, id, wamid, retry, reason]);
     const status = (channel, id, wamid, state) => value(
       "select record_whatsapp_delivery($1,$2,$3,$4,null) as value", [channel, id, wamid, state]);
+    const reserveManual = (patient, account, channel, key, body) => value(
+      "select reserve_whatsapp_manual_send($1,$2,$3,$4,$5) as value", [patient, account, key, channel, body]);
 
     assert.equal(await stage(next, 1, "wa-1", ["primeiro", "segundo", "terceiro"]), true);
     assert.equal(await stage(next, 1, "wa-1", ["não substituir"]), true);
@@ -107,13 +109,22 @@ const { PGlite } = require("@electric-sql/pglite");
     assert.equal((await status("wa-1", part2.id, "out-2", "delivered")).message.texto, "segundo");
     assert.deepEqual(await checkpoint(resumed, part2.id, "out-2"), { accepted: true });
     assert.equal(await value("select count(*)::int as value from messages where origin='bot'"), 2);
-    assert.equal(await value("select pause_whatsapp_contact(1,$1) as value", [tenant]), "ready");
+    const manualKey = "00000000-0000-0000-0000-000000000099";
+    const manual = await reserveManual(1, tenant, "wa-1", manualKey, "Olá, sou o atendente.");
+    assert.equal(manual.action, "send");
     assert.deepEqual(await begin(resumed), { action: "stop", reason: "human_takeover" });
     assert.equal(await value("select state as value from whatsapp_outbox where turn_id=$1 and part=3", [next.id]), "cancelled");
+    assert.equal((await reserveManual(1, tenant, "wa-1", manualKey, "Olá, sou o atendente.")).action, "waiting");
+    assert.equal(await value("select checkpoint_whatsapp_manual_send($1,$2,'manual-1',null,null) as value", [otherTenant, manual.id]), null);
+    const confirmed = await value("select checkpoint_whatsapp_manual_send($1,$2,'manual-1',null,null) as value", [tenant, manual.id]);
+    assert.equal(confirmed.message.origin, "human");
+    assert.deepEqual(await reserveManual(1, tenant, "wa-1", manualKey, "Olá, sou o atendente."),
+      { action: "accepted", message: confirmed.message });
+    assert.equal((await reserveManual(1, tenant, "wa-1", manualKey, "Outra mensagem.")).action, "conflict");
 
     assert.equal(await stage(independent, 2, "wa-2", ["ambíguo", "posterior"]), true);
     const ambiguous = await begin(independent);
-    assert.equal(await value("select pause_whatsapp_contact(2,$1) as value", [otherTenant]), "waiting");
+    assert.equal((await reserveManual(2, otherTenant, "wa-2", manualKey, "Atendimento humano.")).action, "waiting");
     assert.equal((await begin(independent)).action, "wait");
     await db.query("update whatsapp_outbox set confirmation_until=now()-interval '1 second' where id=$1", [ambiguous.id]);
     assert.deepEqual(await begin(independent), { action: "stop", reason: "meta_acceptance_unknown" });

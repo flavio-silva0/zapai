@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { PGlite } = require("@electric-sql/pglite");
 const mock = require("../../src/mocks/supabaseMock");
+const { criarToken, credentialVersion } = require("../../src/middleware/authMiddleware");
 const { app, processNextWhatsAppTurn, clearTestState } = require("../../src/index");
 
 (async () => {
@@ -27,6 +28,8 @@ const { app, processNextWhatsAppTurn, clearTestState } = require("../../src/inde
     begin_whatsapp_send: "select begin_whatsapp_send($1,$2) as result",
     checkpoint_whatsapp_send: "select checkpoint_whatsapp_send($1,$2,$3,$4,$5,$6) as result",
     record_whatsapp_delivery: "select record_whatsapp_delivery($1,$2,$3,$4,$5) as result",
+    reserve_whatsapp_manual_send: "select reserve_whatsapp_manual_send($1,$2,$3,$4,$5) as result",
+    checkpoint_whatsapp_manual_send: "select checkpoint_whatsapp_manual_send($1,$2,$3,$4,$5) as result",
   };
   let refuseEnqueue = true;
   let loseCheckpoint = true;
@@ -49,7 +52,11 @@ const { app, processNextWhatsAppTurn, clearTestState } = require("../../src/inde
       await db.exec(fs.readFileSync(require.resolve(`../../scripts/migration-${migration}.sql`), "utf8"));
     }
     mock.tenants.push({ id: tenant, status: "ativo", is_ai_active: true, phone_number_id: channel });
-    mock.users_whatsapp.push({ id: 42, tenant_id: tenant, telefone: phone, nome: "Contato", is_ai_active: true });
+    mock.users_whatsapp.push({
+      id: 42, tenant_id: tenant, telefone: phone, nome: "Contato", is_ai_active: true,
+      tenants: { id: tenant, phone_number_id: channel, wa_access_token: "mock-channel-token" },
+    });
+    mock.users.push({ id: 42, tenant_id: tenant, role: "owner", is_active: true, password_hash: "mock-hash" });
     mock.rpc = async (name, args) => {
       if (!(name in sql)) return originalRpc(name, args);
       if (name === "enqueue_whatsapp_events") {
@@ -107,6 +114,19 @@ const { app, processNextWhatsAppTurn, clearTestState } = require("../../src/inde
     assert.deepEqual(persisted, [{ origin: "user" }, { origin: "bot" }]);
     assert.deepEqual((await db.query("select status,queue_payload from whatsapp_message_processing")).rows,
       [{ status: "answered", queue_payload: null }]);
+    const token = criarToken({ userId: 42, tenantId: tenant, credentialVersion: credentialVersion("mock-hash") });
+    const manualSend = texto => fetch(`http://127.0.0.1:${server.address().port}/api/patients/42/send`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ texto, requestId: "00000000-0000-0000-0000-000000000099" }),
+    });
+    const manual = await manualSend("Mensagem da equipe");
+    assert.equal(manual.status, 200);
+    const manualMessage = await manual.json();
+    assert.equal(manualMessage.origin, "human");
+    assert.deepEqual(await (await manualSend("Mensagem da equipe")).json(), manualMessage);
+    assert.equal((await manualSend("Outra mensagem")).status, 409);
+    assert.equal(global.__testState__.sentMessages.length, 2);
+    assert.equal((await db.query("select is_ai_active from users_whatsapp where id=42")).rows[0].is_ai_active, false);
     console.log("Durable WhatsApp integration passed: pre-ACK commit, lost checkpoint, reconciliation and restart.");
   } finally {
     releaseEnqueue();

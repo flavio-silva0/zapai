@@ -1965,7 +1965,7 @@ function isRetryableMetaError(error) {
          code === "ETIMEDOUT";
 }
 
-async function enviarMensagemMeta(telefoneDestino, texto, tenant, { outboxId, singleAttempt = false } = {}) {
+async function enviarMensagemMeta(telefoneDestino, texto, tenant, { outboxId } = {}) {
   // In test mode, don't call external Meta API — record the message locally
   if (process.env.TEST_MODE === "1" || process.env.TEST_MODE === "true") {
     global.__testState__ = global.__testState__ || { sentMessages: [], geminiCalls: [] };
@@ -2021,7 +2021,7 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant, { outboxId, si
       const isRetryable = isRetryableMetaError(error);
 
       console.warn("[META API] Falha no envio", { tentativa, status, code: Number(metaCode) || undefined });
-      if ((outboxId || singleAttempt) && (!status || status === 408 || status >= 500)) {
+      if (outboxId && (!status || status === 408 || status >= 500)) {
         throw Object.assign(new Error("A Meta ainda não confirmou o envio."), { code: "META_ACCEPTANCE_UNKNOWN" });
       }
       if (outboxId && status === 429) {
@@ -2049,14 +2049,14 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant, { outboxId, si
         });
       }
 
-      if (!outboxId && !singleAttempt && isRetryable && tentativa < MAX_TENTATIVAS_META) {
+      if (!outboxId && isRetryable && tentativa < MAX_TENTATIVAS_META) {
         const delayMs = BACKOFF_BASE_META_MS * Math.pow(2, tentativa - 1);
         console.log(`⏳ [META API] Aguardando ${delayMs}ms antes de retentar...`);
         await sleep(delayMs);
         continue;
       }
 
-      throw new Error("Erro ao enviar mensagem pela Meta.");
+      throw Object.assign(new Error("Erro ao enviar mensagem pela Meta."), { code: "META_SEND_REJECTED" });
     }
   }
 
@@ -2202,14 +2202,75 @@ async function sendAndSaveBotMessage({ patient, telefoneUsuario, text, tenant, c
   return msgBot;
 }
 
+async function sendDurableManualWhatsApp(res, patient, text, requestId) {
+  const channel = patient.tenants;
+  if (!channel?.phone_number_id || !channel.wa_access_token) {
+    return res.status(422).json({ error: "Configure o canal WhatsApp antes de enviar.", code: "META_NOT_CONFIGURED" });
+  }
+  const reservation = {
+    p_patient: patient.id, p_tenant: patient.tenant_id, p_request: requestId,
+    p_channel: channel.phone_number_id, p_text: text,
+  };
+  const { data: outgoing, error } = await supabase.rpc("reserve_whatsapp_manual_send", reservation);
+  if (error || !outgoing || outgoing.action === "missing") {
+    return res.status(503).json({ error: "Não foi possível reservar o envio." });
+  }
+  if (outgoing.action === "accepted") return res.json(outgoing.message);
+  if (outgoing.action === "conflict") {
+    return res.status(409).json({ error: "O identificador já pertence a outro envio.", code: "WA_REQUEST_CONFLICT" });
+  }
+  if (outgoing.action === "failed") {
+    return res.status(422).json({ error: "O envio anterior foi recusado pela Meta.", code: "META_SEND_REJECTED" });
+  }
+  const uncertain = () => res.status(502).json({
+    error: "Não foi possível confirmar o envio. Confira a conversa no WhatsApp antes de reenviar.",
+    code: "META_ACCEPTANCE_UNKNOWN",
+    aiPaused: true,
+  });
+  if (outgoing.action === "unknown") return uncertain();
+  emitirEvento("patient_updated", { ...patient, is_ai_active: false }, patient.tenant_id);
+  if (outgoing.action === "waiting") {
+    return res.status(409).json({ error: "IA pausada. Aguarde a confirmação do envio em andamento.", aiPaused: true });
+  }
+
+  let wamid;
+  let rejection;
+  let retrySeconds = null;
+  try {
+    wamid = await enviarMensagemMeta(patient.telefone, text, channel, { outboxId: outgoing.id });
+  } catch (err) {
+    if (err.code === "META_ACCEPTANCE_UNKNOWN") return uncertain();
+    rejection = err;
+    if (err.code === "META_RATE_LIMIT" && outgoing.attempts < 4) retrySeconds = err.retrySeconds || 2 ** outgoing.attempts;
+  }
+  const { data: checkpoint, error: checkpointError } = await supabase.rpc("checkpoint_whatsapp_manual_send", {
+    p_tenant: patient.tenant_id, p_id: outgoing.id, p_wamid: wamid || null, p_retry_seconds: retrySeconds,
+    p_reason: rejection ? String(rejection.code || "META_SEND_REJECTED").toLowerCase() : null,
+  });
+  if (checkpointError || !checkpoint) return uncertain();
+  if (checkpoint.message) {
+    emitirEvento("new_message", checkpoint.message, patient.tenant_id);
+    return res.json(checkpoint.message);
+  }
+  if (checkpoint.accepted) {
+    const { data } = await supabase.rpc("reserve_whatsapp_manual_send", reservation);
+    return data?.message ? res.json(data.message) : uncertain();
+  }
+  if (checkpoint.retry) return res.status(429).json({ error: "A Meta pediu uma pausa. Tente novamente em instantes.", aiPaused: true });
+  return res.status(422).json({ error: rejection?.message || "Envio recusado pela Meta.", code: rejection?.code, aiPaused: true });
+}
+
 app.post(
   "/api/patients/:id/send",
   requireAuth,
   forbidViewer,
   rateLimit({ limit: 60, windowMs: 60000, keyGenerator: (req) => req.user?.tenantId || req.ip }),
   async (req, res) => {
-  const { texto } = req.body;
+  const { texto, requestId } = req.body || {};
   if (typeof texto !== "string" || !texto.trim() || texto.length > 4096) return res.status(400).json({ error: "Texto obrigatório com até 4096 caracteres." });
+  if (requestId !== undefined && (typeof requestId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId))) {
+    return res.status(400).json({ error: "Identificador de envio inválido." });
+  }
 
   const tenantId = getReqTenantId(req);
   let query = supabase
@@ -2222,27 +2283,15 @@ app.post(
   if (pErr || !patient) return res.status(404).json({ error: "Contato não encontrado" });
 
   try {
-    const durable = isDurableWhatsAppEnabled();
-    if (durable) {
-      const { data: pause, error } = await supabase.rpc("pause_whatsapp_contact", {
-        p_patient: patient.id, p_tenant: patient.tenant_id,
-      });
-      if (error || !pause || pause === "missing") {
-        return res.status(503).json({ error: "Não foi possível pausar a IA para iniciar o envio." });
-      }
-      emitirEvento("patient_updated", { ...patient, is_ai_active: false }, patient.tenant_id);
-      if (pause === "waiting") {
-        return res.status(409).json({ error: "IA pausada. Aguarde a confirmação do envio automático antes de enviar sua mensagem." });
-      }
+    if (isDurableWhatsAppEnabled()) {
+      return await sendDurableManualWhatsApp(res, patient, texto.trim(), requestId || crypto.randomUUID());
     }
-    await enviarMensagemMeta(patient.telefone, texto.trim(), patient.tenants, { singleAttempt: durable });
+    await enviarMensagemMeta(patient.telefone, texto.trim(), patient.tenants);
     const msg = await saveMessage(patient.id, texto.trim(), "human", patient.tenant_id);
 
-    if (!durable) {
-      await supabase.from("users_whatsapp").update({ is_ai_active: false })
-        .eq("id", patient.id).eq("tenant_id", patient.tenant_id);
-      emitirEvento("patient_updated", { ...patient, is_ai_active: false }, patient.tenant_id);
-    }
+    await supabase.from("users_whatsapp").update({ is_ai_active: false })
+      .eq("id", patient.id).eq("tenant_id", patient.tenant_id);
+    emitirEvento("patient_updated", { ...patient, is_ai_active: false }, patient.tenant_id);
 
     emitirEvento("new_message", { ...msg, patient_id: patient.id }, patient.tenant_id);
     res.json(msg);

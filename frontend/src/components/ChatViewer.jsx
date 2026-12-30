@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useContext } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, MessageSquare, AlertCircle } from "lucide-react";
-import { apiFetch } from "../api";
+import { apiFetch, prepareWhatsAppSend, sendWhatsAppMessage } from "../api";
 import { AuthContext } from "../context/AuthContext";
 import { useConfig } from "../context/ConfigContext";
 
@@ -106,6 +106,7 @@ export default function ChatViewer({
   const [sending, setSending] = useState(false);
   const [loadingMsgs, setLoadingMsgs] = useState(true);
   const [sendError, setSendError] = useState("");
+  const sendAttempt = useRef(null);
   const bottomRef = useRef(null);
 
   const fetchMessages = useCallback(async () => {
@@ -183,18 +184,15 @@ export default function ChatViewer({
     setInputText("");
 
     try {
-      const res = await apiFetch(`/api/patients/${patient.id}/send`, {
-        method: "POST",
-        body: JSON.stringify({ texto }),
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || "Falha ao enviar mensagem");
-      }
+      sendAttempt.current = prepareWhatsAppSend(sendAttempt.current, patient.id, texto);
+      await sendWhatsAppMessage(sendAttempt.current);
+      sendAttempt.current = null;
       onPatientChange({ ...patient, is_ai_active: false });
       await fetchMessages();
     } catch (err) {
       console.error("Erro ao enviar mensagem:", err);
+      if (err.definitive) sendAttempt.current = null;
+      if (err.aiPaused) onPatientChange({ ...patient, is_ai_active: false });
       setInputText(texto);
       setSendError(err.message || "Erro ao enviar mensagem no WhatsApp.");
     } finally {

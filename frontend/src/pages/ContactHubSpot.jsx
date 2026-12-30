@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback, useContext } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { apiFetch } from "../api";
+import { apiFetch, prepareWhatsAppSend, sendWhatsAppMessage } from "../api";
 import { AuthContext } from "../context/AuthContext";
 import ContactMemory from "../components/ContactMemory";
 import {
@@ -107,6 +107,8 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
   const [directMsg, setDirectMsg] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
   const [sendSuccess, setSendSuccess] = useState(false);
+  const [directSendError, setDirectSendError] = useState("");
+  const sendAttempt = useRef(null);
 
   // Análise com IA (HubSpot Breeze AI)
   const [analyzingAi, setAnalyzingAi] = useState(false);
@@ -402,22 +404,21 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
     const content = (textToSend || directMsg).trim();
     if (!content || sendingMsg) return;
     setSendingMsg(true);
+    setDirectSendError("");
     try {
-      const res = await apiFetch(`/api/patients/${contactId}/send`, {
-        method: "POST",
-        body: JSON.stringify({ texto: content }),
-      });
-      if (res.ok) {
-        const newMsg = await res.json();
-        setMessages((prev) => [...prev, newMsg]);
-        setDirectMsg("");
-        setSendSuccess(true);
-        setTimeout(() => setSendSuccess(false), 3000);
-        // Atualiza status do paciente localmente (a IA pausa automaticamente em intervenção humana)
-        setPatient((prev) => ({ ...prev, is_ai_active: false }));
-      }
+      sendAttempt.current = prepareWhatsAppSend(sendAttempt.current, contactId, content);
+      const newMsg = await sendWhatsAppMessage(sendAttempt.current);
+      sendAttempt.current = null;
+      setMessages(prev => prev.some(message => message.id === newMsg.id) ? prev : [...prev, newMsg]);
+      setDirectMsg("");
+      setSendSuccess(true);
+      setTimeout(() => setSendSuccess(false), 3000);
+      setPatient(prev => ({ ...prev, is_ai_active: false }));
     } catch (err) {
-      console.error("Erro ao enviar mensagem:", err);
+      if (err.definitive) sendAttempt.current = null;
+      if (err.aiPaused) setPatient(prev => ({ ...prev, is_ai_active: false }));
+      setDirectSendError(err.message || "Falha ao enviar mensagem.");
+      setDirectMsg(content);
     } finally {
       setSendingMsg(false);
     }
@@ -1134,6 +1135,7 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
 
                 {/* Campo de Envio Rápido */}
                 <div className="pt-3 border-t border-[var(--border-subtle)]">
+                  {directSendError && <p role="alert" className="text-xs text-red-500">{directSendError}</p>}
                   {sendSuccess && (
                     <div className="mb-2 p-2 rounded-xl bg-emerald-500/10 text-emerald-600 text-xs font-semibold flex items-center gap-1.5">
                       <Check size={14} /> Mensagem enviada com sucesso no WhatsApp do cliente!
