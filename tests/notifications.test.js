@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const db = require('../src/mocks/supabaseMock');
 const { criarToken, credentialVersion } = require('../src/middleware/authMiddleware');
-const { router, buildNotifications } = require('../src/routes/notifications');
+const { router, buildNotifications, buildOperationalAlerts } = require('../src/routes/notifications');
 
 (async () => {
   const now = new Date().toISOString();
@@ -45,5 +45,17 @@ const { router, buildNotifications } = require('../src/routes/notifications');
     try { assert.equal((await fetch(url, { headers: { Authorization: `Bearer ${token}` } })).status, 503); }
     finally { db.from = originalFrom; }
     console.log('PASS: authenticated notifications, tenant isolation, inbound only, 30-day window, contact lookup, DB errors.');
+
+    const alerts = buildOperationalAlerts({
+      tenant: { id: 1, status: 'trial', plan: 'starter', max_leads: 100, trial_ends_at: new Date(Date.now() - 3600000).toISOString(), subscription_status: 'past_due' },
+      aiCallsToday: 140,
+      leadsCount: 95,
+      metaAuthError: true,
+    });
+    assert.ok(alerts.some(a => a.id.startsWith('alert:trial_expired:')));
+    assert.ok(alerts.some(a => a.id.startsWith('alert:ai_quota:90:')));
+    assert.ok(alerts.some(a => a.id.startsWith('alert:leads_limit:90:')));
+    assert.ok(alerts.some(a => a.id.startsWith('alert:meta_token:')));
+    assert.ok(alerts.some(a => a.id.startsWith('alert:past_due:')));
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 })().catch(e => { console.error(e); process.exit(1); });

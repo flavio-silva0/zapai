@@ -8,7 +8,6 @@ import {
   Shield,
   Zap,
   ExternalLink,
-  Cpu,
   CheckCircle2,
   Sparkles,
   Users,
@@ -118,10 +117,10 @@ const COMPARISON_ROWS = [
   },
   {
     feature: "Capacidade Diária de IA",
-    starter: "500 interações/dia",
-    growth: "1.200 interações/dia",
-    pro: "2.000 interações/dia",
-    enterprise: "5.000+ interações/dia",
+    starter: "600 interações/dia",
+    growth: "1.500 interações/dia",
+    pro: "3.000 interações/dia",
+    enterprise: "6.000+ interações/dia",
   },
   {
     feature: "API Oficial Meta (Cloud API)",
@@ -178,7 +177,7 @@ const FAQS = [
   },
   {
     q: "Quais formas de pagamento são aceitas para contratar?",
-    a: "Os pagamentos são processados com a segurança global da Stripe. Aceitamos Cartão de Crédito (com renovação simplificada), PIX instantâneo, Boleto Bancário, Apple Pay e Google Pay nos ciclos mensal ou anual (com desconto). Você também tem acesso ao Portal do Cliente Stripe para gerenciar faturas e assinaturas com autonomia.",
+    a: "Aceitamos Cartão de Crédito, PIX e Boleto Bancário através de nossos gateways certificados (Stripe e Asaas), no ciclo mensal ou anual com desconto. No cartão você gerencia faturas e assinatura com autonomia direto no painel.",
   },
   {
     q: "Preciso de cartão de crédito para começar o teste grátis de 7 dias?",
@@ -208,9 +207,24 @@ export default function LandingPlanos() {
   };
 
   const tierSimulation = [
-    { label: "Até 150 leads", plan: "Starter", price: billingCycle === "annual" ? 59.90 : 69.90, perLead: "R$ 0,46" },
-    { label: "151 a 300 leads", plan: "Growth", price: billingCycle === "annual" ? 99.90 : 119.90, perLead: "R$ 0,39" },
-    { label: "301 a 500 leads", plan: "Profissional", price: billingCycle === "annual" ? 144.90 : 169.90, perLead: "R$ 0,33" },
+    {
+      label: "Até 150 leads",
+      plan: "Starter",
+      price: billingCycle === "annual" ? 59.90 : 69.90,
+      perLead: billingCycle === "annual" ? "R$ 0,40" : "R$ 0,47",
+    },
+    {
+      label: "151 a 300 leads",
+      plan: "Growth",
+      price: billingCycle === "annual" ? 99.90 : 119.90,
+      perLead: billingCycle === "annual" ? "R$ 0,33" : "R$ 0,40",
+    },
+    {
+      label: "301 a 500 leads",
+      plan: "Profissional",
+      price: billingCycle === "annual" ? 144.90 : 169.90,
+      perLead: billingCycle === "annual" ? "R$ 0,29" : "R$ 0,34",
+    },
     { label: "Acima de 500 leads", plan: "Enterprise", price: null, perLead: "Sob medida" },
   ];
 
@@ -261,7 +275,7 @@ export default function LandingPlanos() {
               <span className="text-[#ccc]">·</span>
               <div className="flex items-center gap-2">
                 <CreditCard size={16} className="text-teal-600" />
-                <span>Stripe Oficial (Cartão, PIX ou Boleto)</span>
+                <span>Cartão de Crédito, PIX e Boleto (Stripe / Asaas)</span>
               </div>
               <span className="text-[#ccc]">·</span>
               <div className="flex items-center gap-2">
@@ -284,7 +298,7 @@ export default function LandingPlanos() {
               </div>
 
               <p className="text-sm font-bold text-[#1a1a1a] mb-3">
-                Quantos leads sua empresa atende no WhatsApp?
+                Quantos leads ativos sua empresa atende no CRM?
               </p>
 
               <div className="grid grid-cols-2 gap-2 mb-5">
@@ -324,13 +338,25 @@ export default function LandingPlanos() {
                 </div>
               </div>
 
-              <Link
-                to={activeSim.price ? `/cadastro?plan=${PLANS_DATA[selectedTierIdx]?.id || "starter"}` : "mailto:contato@zapai.com.br"}
-                className="mt-4 w-full inline-flex items-center justify-center gap-2 bg-[#1a1a1a] text-white py-3 rounded-full text-xs font-bold hover:bg-[#333] transition-colors"
-              >
-                {activeSim.price ? `Testar Plano ${activeSim.plan} Grátis` : "Falar com Consultor Enterprise"}
-                <ArrowRight size={14} />
-              </Link>
+              {activeSim.price ? (
+                <Link
+                  to={`/cadastro?plan=${PLANS_DATA[selectedTierIdx]?.id || "starter"}`}
+                  className="mt-4 w-full inline-flex items-center justify-center gap-2 bg-[#1a1a1a] text-white py-3 rounded-full text-xs font-bold hover:bg-[#333] transition-colors"
+                >
+                  {`Testar Plano ${activeSim.plan} Grátis`}
+                  <ArrowRight size={14} />
+                </Link>
+              ) : (
+                <a
+                  href={`https://wa.me/5511962566086?text=${encodeURIComponent("Olá! Quero cotar o plano Enterprise acima de 500 leads ativos no CRM ZapAI.")}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-4 w-full inline-flex items-center justify-center gap-2 bg-[#1a1a1a] text-white py-3 rounded-full text-xs font-bold hover:bg-[#333] transition-colors"
+                >
+                  Falar com Consultor Enterprise
+                  <ArrowRight size={14} />
+                </a>
+              )}
             </div>
           </div>
         </div>
@@ -378,7 +404,7 @@ export default function LandingPlanos() {
                 <span className={`px-2 py-0.5 rounded-full text-[10px] ${
                   billingCycle === "annual" ? "bg-teal-800 text-teal-100" : "bg-teal-100 text-teal-800"
                 }`}>
-                  Economize 15%
+                  Até 17% OFF
                 </span>
               </button>
             </div>
@@ -488,7 +514,7 @@ export default function LandingPlanos() {
                   Enterprise (500+ Leads)
                 </h3>
                 <p className="text-sm text-[#aaa] mt-2 max-w-2xl leading-relaxed">
-                  Sua operação recebe mais de 500 leads por mês? Montamos um plano personalizado com múltiplos números de WhatsApp Oficial, implantação assistida pela nossa equipe de engenharia, API REST e SLA contratual de 99,9%.
+                  Sua operação possui mais de 500 leads ativos no CRM? Montamos um plano personalizado com múltiplos números de WhatsApp Oficial, implantação assistida pela nossa equipe de engenharia, API REST e SLA contratual de 99,9%.
                 </p>
 
                 <div className="mt-4 flex items-baseline gap-2 flex-wrap">
@@ -518,7 +544,9 @@ export default function LandingPlanos() {
                 </div>
 
                 <a
-                  href="mailto:contato@zapai.com.br?subject=Proposta%20Enterprise%20ZapAI%20(%2B500%20leads)"
+                  href={`https://wa.me/5511962566086?text=${encodeURIComponent("Olá! Quero uma proposta personalizada Enterprise (+500 leads ativos) na ZapAI.")}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full font-semibold text-sm bg-teal-600 text-white hover:bg-teal-500 transition-all"
                 >
                   Solicitar proposta personalizada

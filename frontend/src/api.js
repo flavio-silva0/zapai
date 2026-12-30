@@ -2,23 +2,29 @@
  * api.js — Helper centralizado para chamadas ao backend
  *
  * Em desenvolvimento: usa /api/* (proxy do Vite → localhost:3001)
- * Em produção (Vercel): usa VITE_API_URL/* (Render/Railway)
+ * Em produção (Vercel): usa VITE_API_URL/* (Railway)
  */
 
-// URL base do backend — vem da variável de ambiente do Vite
-// Em dev: vazia (usa proxy local). Em prod: URL configurada.
-const BASE_URL = import.meta.env.VITE_API_URL ?? "";
+const BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 
-/**
- * Constrói a URL completa da API
- * @param {string} path - Ex: "/api/stats" ou "/api/patients"
- */
 export function getStoredAuthToken() {
-  return localStorage.getItem("zapai_token") || localStorage.getItem("sofia_token");
+  return localStorage.getItem("zapai_token");
 }
 
 export function apiUrl(path) {
   return `${BASE_URL}${path}`;
+}
+
+/**
+ * Resolve URL absoluta do backend (webhooks Stripe/Asaas/Meta exibidos na UI)
+ */
+export function resolveApiAbsoluteUrl(path) {
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  if (BASE_URL && /^https?:\/\//i.test(BASE_URL)) {
+    return `${BASE_URL}${cleanPath}`;
+  }
+  const fallbackOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  return `${fallbackOrigin}${cleanPath}`;
 }
 
 // Armazena requisições GET em andamento para evitar chamadas simultâneas duplicadas
@@ -70,6 +76,15 @@ export async function apiFetch(path, options = {}) {
 
   try {
     const response = await fetchPromise;
+    if (response.status === 402 && typeof window !== "undefined") {
+      try {
+        const clone = response.clone();
+        const data = await clone.json();
+        if (data?.code === "SUBSCRIPTION_PAUSED") {
+          window.dispatchEvent(new CustomEvent("zapai:subscription_paused", { detail: data }));
+        }
+      } catch {}
+    }
     return response;
   } finally {
     if (inFlightKey) {

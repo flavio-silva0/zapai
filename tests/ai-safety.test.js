@@ -9,6 +9,7 @@ const assert = require("assert");
 const {
   DEFAULT_AI_FALLBACK,
   buildGeminiHistoryFromRows,
+  isRetryableAIError,
   resolveGeminiModel,
   sanitizeAiMessage,
   sanitizeAiMessageWithReport,
@@ -74,5 +75,15 @@ assert.ok(!/mensagem acabou/i.test(brokenFlow), "auto-desculpa por mensagem cort
 assert.strictEqual(resolveGeminiModel("gemini-2.5-flash-lite"), "gemini-3.5-flash-lite", "modelo descontinuado deve migrar para 3.5-flash-lite");
 assert.strictEqual(resolveGeminiModel(undefined), "gemini-3.5-flash-lite", "modelo indefinido deve assumir default 3.5-flash-lite");
 assert.strictEqual(resolveGeminiModel("gemini-2.5-flash"), "gemini-2.5-flash", "modelos ativos devem ser preservados");
+
+// Mensagem natural de WhatsApp sem ponto final não deve disparar falso positivo de corte
+const naturalWhatsapp = sanitizeAiMessageWithReport("Perfeito, posso verificar os horários para você hoje");
+assert.strictEqual(naturalWhatsapp.valid, true, "frase natural sem ponto final não deve ser marcada como cortada");
+
+// Classificador de retentativa de erro da IA
+assert.strictEqual(isRetryableAIError(Object.assign(new Error("quota"), { statusCode: 429, quota: true })), false, "erro de cota não deve ser retentado");
+assert.strictEqual(isRetryableAIError(Object.assign(new Error("too large"), { statusCode: 413 })), false, "413 não deve ser retentado");
+assert.strictEqual(isRetryableAIError(Object.assign(new Error("not found"), { status: 404 })), true, "404 de modelo deve acionar fallback");
+assert.strictEqual(isRetryableAIError(Object.assign(new Error("overloaded"), { status: 503 })), true, "503 deve permitir retry/fallback");
 
 console.log("AI safety tests passed ✅");

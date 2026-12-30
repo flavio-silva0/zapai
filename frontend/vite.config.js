@@ -26,9 +26,5 @@ export default defineConfig(({ mode }) => {
       outDir: "dist",
       sourcemap: false,
     },
-    define: {
-      // Expõe a URL da API para o código do frontend em produção
-      __API_URL__: JSON.stringify(backendUrl),
-    },
   };
 });

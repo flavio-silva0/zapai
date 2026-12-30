@@ -2,18 +2,137 @@
 const express = require('express');
 const database = require('../utils/database');
 const { requireAuth } = require('../middleware/authMiddleware');
+const { getTenantMaxLeads } = require('../utils/plans');
 const router = express.Router();
 
-function buildNotifications(messages, contacts, now = Date.now()) {
+const DAILY_AI_LIMITS = {
+  trial: 150,
+  basic: 600,
+  starter: 600,
+  growth: 1500,
+  pro: 3000,
+  enterprise: 6000,
+};
+
+function resolveDailyAiLimit(tenant) {
+  if (!tenant) return 0;
+  if (tenant.status === 'trial') return DAILY_AI_LIMITS.trial;
+  return DAILY_AI_LIMITS[String(tenant.plan || '').toLowerCase()] || 600;
+}
+
+function buildOperationalAlerts({ tenant, aiCallsToday = 0, leadsCount = 0, metaAuthError = false, now = Date.now() }) {
+  if (!tenant) return [];
+  const alerts = [];
+  const ts = new Date(now).toISOString();
+
+  if (tenant.status === 'pausado') {
+    alerts.push({
+      id: `alert:paused:${tenant.id}`,
+      type: 'billingAlert',
+      severity: 'critical',
+      title: 'Assinatura pausada',
+      text: 'Seu atendimento automático está pausado. Regularize seu plano para reativar os disparos.',
+      created_at: ts,
+      href: '/painel/configuracoes?section=billing',
+    });
+  } else if (tenant.subscription_status === 'past_due') {
+    alerts.push({
+      id: `alert:past_due:${tenant.id}`,
+      type: 'billingAlert',
+      severity: 'warning',
+      title: 'Pagamento pendente',
+      text: 'Há uma cobrança em aberto. Atualize seu pagamento para evitar a suspensão do atendimento.',
+      created_at: ts,
+      href: '/painel/configuracoes?section=billing',
+    });
+  }
+
+  if (tenant.status === 'trial' && tenant.trial_ends_at) {
+    const endMs = Date.parse(tenant.trial_ends_at);
+    if (Number.isFinite(endMs)) {
+      if (endMs <= now) {
+        alerts.push({
+          id: `alert:trial_expired:${tenant.id}`,
+          type: 'billingAlert',
+          severity: 'critical',
+          title: 'Período de teste encerrado',
+          text: 'Seu período gratuito terminou. Escolha um plano para continuar respondendo seus clientes com IA.',
+          created_at: ts,
+          href: '/painel/configuracoes?section=billing',
+        });
+      } else if (endMs - now <= 48 * 60 * 60 * 1000) {
+        alerts.push({
+          id: `alert:trial_expiring:${tenant.id}`,
+          type: 'billingAlert',
+          severity: 'warning',
+          title: 'Período de teste expirando em breve',
+          text: 'Faltam menos de 48 horas no seu teste gratuito. Ative um plano para não interromper o bot.',
+          created_at: ts,
+          href: '/painel/configuracoes?section=billing',
+        });
+      }
+    }
+  }
+
+  const dailyLimit = resolveDailyAiLimit(tenant);
+  if (dailyLimit > 0 && aiCallsToday >= dailyLimit * 0.9) {
+    const pct = Math.min(100, Math.round((aiCallsToday / dailyLimit) * 100));
+    const reached = aiCallsToday >= dailyLimit;
+    alerts.push({
+      id: `alert:ai_quota:${reached ? '100' : '90'}:${tenant.id}`,
+      type: 'quotaAlert',
+      severity: reached ? 'critical' : 'warning',
+      title: reached ? 'Cota diária de IA atingida' : `Cota diária de IA em ${pct}%`,
+      text: reached
+        ? `Você atingiu ${aiCallsToday}/${dailyLimit} chamadas de IA hoje. Faça upgrade para manter respostas automáticas.`
+        : `Sua operação já utilizou ${aiCallsToday} de ${dailyLimit} chamadas de IA hoje.`,
+      created_at: ts,
+      href: '/painel/configuracoes?section=billing',
+    });
+  }
+
+  const maxLeads = getTenantMaxLeads(tenant);
+  if (maxLeads && maxLeads > 0 && leadsCount >= maxLeads * 0.9) {
+    const pct = Math.min(100, Math.round((leadsCount / maxLeads) * 100));
+    const reached = leadsCount >= maxLeads;
+    alerts.push({
+      id: `alert:leads_limit:${reached ? '100' : '90'}:${tenant.id}`,
+      type: 'leadLimitAlert',
+      severity: reached ? 'critical' : 'warning',
+      title: reached ? 'Limite de leads do plano atingido' : `Limite de leads em ${pct}%`,
+      text: reached
+        ? `Sua base chegou a ${leadsCount}/${maxLeads} leads. Novos contatos entram com IA pausada até o upgrade.`
+        : `Você já ocupa ${leadsCount} de ${maxLeads} leads do seu plano atual.`,
+      created_at: ts,
+      href: '/painel/configuracoes?section=billing',
+    });
+  }
+
+  if (metaAuthError) {
+    alerts.push({
+      id: `alert:meta_token:${tenant.id}`,
+      type: 'channelAlert',
+      severity: 'critical',
+      title: 'Token do WhatsApp Meta inválido ou expirado',
+      text: 'A Meta recusou o Access Token configurado. Atualize o token permanente em Canais.',
+      created_at: ts,
+      href: '/painel/canais',
+    });
+  }
+
+  return alerts;
+}
+
+function buildNotifications(messages, contacts, now = Date.now(), operationalAlerts = []) {
   const names = new Map(contacts.map(p => [`${p.tenant_id}:${p.id}`, p.nome || 'Contato sem nome']));
   const cutoff = now - 30 * 24 * 60 * 60 * 1000;
   const recent = date => Number.isFinite(Date.parse(date)) && Date.parse(date) >= cutoff && Date.parse(date) <= now;
-  const notifications = contacts.filter(p => recent(p.created_at)).map(p => ({
+  const notifications = [...operationalAlerts, ...contacts.filter(p => recent(p.created_at)).map(p => ({
     id: `contact:${p.id}`, type: 'newConversation', title: 'Novo contato no CRM',
     text: `${p.nome || 'Contato sem nome'} foi adicionado ao CRM.`,
     created_at: p.created_at, patient_id: p.id,
     href: `/painel/crm/contato/${encodeURIComponent(p.id)}`,
-  }));
+  }))];
   for (const message of messages) {
     if (message.origin !== 'user' || !message.patient_id || !recent(message.created_at)) continue;
     const name = names.get(`${message.tenant_id}:${message.patient_id}`) || 'Cliente';
@@ -47,10 +166,33 @@ router.get('/', requireAuth, async (req, res) => {
       if (result.error) throw new Error('contact query failed');
       contacts.push(...(result.data || []));
     }
+
+    let operationalAlerts = [];
+    if (tenantId) {
+      try {
+        const todayUtc = new Date().toISOString().slice(0, 10);
+        const [tenantRes, leadsCountRes, aiUsageRes, metaErrRes] = await Promise.all([
+          db.from('tenants').select('id, status, plan, max_leads, trial_ends_at, subscription_status').eq('id', tenantId).maybeSingle(),
+          db.from('users_whatsapp').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId),
+          db.from('ai_usage').select('calls').eq('tenant_id', tenantId).eq('day', todayUtc).maybeSingle(),
+          db.from('whatsapp_message_processing').select('id, last_error').eq('tenant_id', tenantId).eq('status', 'failed').order('updated_at', { ascending: false }).limit(5),
+        ]);
+        const tenantRow = tenantRes?.data || null;
+        const leadsCount = typeof leadsCountRes?.count === 'number'
+          ? leadsCountRes.count
+          : (Array.isArray(leadsCountRes?.data) ? leadsCountRes.data.length : contacts.length);
+        const aiCallsToday = Number(aiUsageRes?.data?.calls || 0);
+        const metaAuthError = Array.isArray(metaErrRes?.data) && metaErrRes.data.some(r => /meta_auth_error/i.test(String(r.last_error || '')));
+        operationalAlerts = buildOperationalAlerts({ tenant: tenantRow, aiCallsToday, leadsCount, metaAuthError });
+      } catch (_) {
+        operationalAlerts = [];
+      }
+    }
+
     res.set('Cache-Control', 'no-store');
-    res.json({ notifications: buildNotifications(messages, contacts) });
+    res.json({ notifications: buildNotifications(messages, contacts, Date.now(), operationalAlerts) });
   } catch {
     res.status(503).json({ error: 'Não foi possível atualizar as notificações. Tente novamente.' });
   }
 });
-module.exports = { router, buildNotifications };
+module.exports = { router, buildNotifications, buildOperationalAlerts };

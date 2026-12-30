@@ -1,14 +1,13 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import { createEventStream } from "../eventStream";
 import ContactHubSpot from "./ContactHubSpot";
 import {
-  MessageSquare, Zap, Search, Plus, X, Phone,
-  Clock, Bot, User, Check, Flame, Sun, Snowflake,
-  Sparkles, Calendar, ArrowUpRight, Tag, FileText,
-  Edit3, Save, RefreshCw, ExternalLink, Copy, CheckCircle2,
-  SlidersHorizontal, CheckCheck, Send, LayoutGrid
+  MessageSquare, Zap, Search, Plus, X,
+  Clock, Bot, User, Flame, Sun, Snowflake,
+  Sparkles, RefreshCw, ExternalLink,
+  CheckCheck, LayoutGrid
 } from "lucide-react";
 
 // ── Colunas do Funil Kanban ─────────────────────────────────
@@ -106,8 +105,16 @@ function getAvatarColor(identifier = "") {
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
+function normalizeStage(status) {
+  if (["Agendado", "Convertido", "Concluído"].includes(status)) return "Agendado";
+  if (["Finalizado", "Resolvido"].includes(status)) return "Finalizado";
+  if (status === "Em Atendimento") return "Em Atendimento";
+  return "Novo";
+}
+
 function getLeadScore(patient) {
-  if (patient.status_kanban === "Agendado") {
+  const stage = normalizeStage(patient.status_kanban);
+  if (stage === "Agendado") {
     return {
       score: 95,
       temp: "hot",
@@ -117,7 +124,7 @@ function getLeadScore(patient) {
       bg: "bg-rose-500/15 border-rose-500/30 text-rose-600 dark:text-rose-400",
     };
   }
-  if (patient.status_kanban === "Em Atendimento") {
+  if (stage === "Em Atendimento") {
     return {
       score: 65,
       temp: "warm",
@@ -325,6 +332,7 @@ export default function FullKanban() {
   const [aiFilter, setAiFilter]         = useState("all"); // 'all' | 'ai' | 'human'
   const [tempFilter, setTempFilter]     = useState("all"); // 'all' | 'hot' | 'warm' | 'cold'
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [mobileStage, setMobileStage]   = useState("Novo");
   const navigate                        = useNavigate();
 
   const fetchPatients = async () => {
@@ -419,7 +427,7 @@ export default function FullKanban() {
     setDragOver(null);
   };
 
-  const handleStatusChange = async (patientId, novoStatus) => {
+  const handleQuickStageMove = async (patientId, novoStatus) => {
     setPatients((prev) =>
       prev.map((p) => (p.id === patientId ? { ...p, status_kanban: novoStatus } : p))
     );
@@ -431,37 +439,6 @@ export default function FullKanban() {
       });
     } catch {
       fetchPatients();
-    }
-  };
-
-  const handleAiToggle = async (patientId, nextState) => {
-    setPatients((prev) =>
-      prev.map((p) => (p.id === patientId ? { ...p, is_ai_active: nextState } : p))
-    );
-    setSelectedPatient((prev) => (prev?.id === patientId ? { ...prev, is_ai_active: nextState } : prev));
-    try {
-      await apiFetch(`/api/patients/${patientId}/ai-status`, {
-        method: "PUT",
-        body: JSON.stringify({ is_ai_active: nextState }),
-      });
-    } catch {
-      fetchPatients();
-    }
-  };
-
-  const handleUpdatePatient = async (patientId, updates) => {
-    setPatients((prev) =>
-      prev.map((p) => (p.id === patientId ? { ...p, ...updates } : p))
-    );
-    setSelectedPatient((prev) => (prev?.id === patientId ? { ...prev, ...updates } : prev));
-    try {
-      await apiFetch(`/api/patients/${patientId}`, {
-        method: "PUT",
-        body: JSON.stringify(updates),
-      });
-    } catch (err) {
-      fetchPatients();
-      throw err;
     }
   };
 
@@ -503,8 +480,8 @@ export default function FullKanban() {
 
   // Contadores para KPIs
   const totalLeads = patients.length;
-  const emAtendimentoCount = patients.filter((p) => (p.status_kanban || "Novo") === "Em Atendimento").length;
-  const agendadosCount = patients.filter((p) => (p.status_kanban || "Novo") === "Agendado").length;
+  const emAtendimentoCount = patients.filter((p) => normalizeStage(p.status_kanban) === "Em Atendimento").length;
+  const agendadosCount = patients.filter((p) => normalizeStage(p.status_kanban) === "Agendado").length;
   const conversionRate = totalLeads > 0 ? Math.round((agendadosCount / totalLeads) * 100) : 0;
 
   if (crmView === "contact" && selectedPatient) {
@@ -744,8 +721,8 @@ export default function FullKanban() {
         </div>
       </div>
 
-      {/* ── Quadro Kanban ── */}
-      <div className="flex-1 min-h-0 overflow-x-auto">
+      {/* ── Quadro Kanban (Lista com Abas no Mobile / 4 Colunas no Desktop) ── */}
+      <div className="flex-1 min-h-0 flex flex-col">
         {loading ? (
           <div className="h-full flex flex-col items-center justify-center gap-4">
             <div className="w-12 h-12 rounded-2xl bg-teal-600/10 border border-teal-600/20 flex items-center justify-center animate-pulse">
@@ -754,28 +731,124 @@ export default function FullKanban() {
             <p className="text-[var(--text-secondary)] text-sm font-medium">Carregando CRM & Funil...</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 h-full min-w-[1050px] pb-4">
-            {COLUMNS.map((col) => {
-              const grupo = filteredPatients.filter((p) => {
-                if (col.status === "Agendado") return ["Agendado", "Convertido", "Concluído"].includes(p.status_kanban);
-                if (col.status === "Finalizado") return ["Finalizado", "Resolvido"].includes(p.status_kanban);
-                return (p.status_kanban || "Novo") === col.status;
-              });
-              const isDropZone = dragOver === col.status;
+          <>
+            {/* Mobile Tabs (< md) */}
+            <div className="md:hidden flex flex-col flex-1 min-h-0 gap-3">
+              <div className="flex gap-1.5 overflow-x-auto pb-1 shrink-0">
+                {COLUMNS.map((col) => {
+                  const count = filteredPatients.filter((p) => normalizeStage(p.status_kanban) === col.status).length;
+                  const active = mobileStage === col.status;
+                  return (
+                    <button
+                      key={col.status}
+                      type="button"
+                      onClick={() => setMobileStage(col.status)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap flex items-center gap-1.5 border transition-all ${
+                        active
+                          ? "bg-teal-600 text-white border-teal-600"
+                          : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-medium)]"
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${col.dot}`} />
+                      <span>{col.label}</span>
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${active ? "bg-white/20 text-white" : "bg-[var(--bg-base)] text-[var(--text-primary)]"}`}>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-              return (
-                <div
-                  key={col.status}
-                  onDragOver={(e) => handleDragOver(e, col.status)}
-                  onDrop={(e) => handleDrop(e, col.status)}
-                  onDragLeave={() => setDragOver(null)}
-                  className="flex flex-col rounded-2xl overflow-hidden transition-all duration-200 bg-[var(--bg-surface)] border"
-                  style={{
-                    borderColor: isDropZone ? col.borderActive : col.borderColor,
-                    background: isDropZone ? col.dragBg : undefined,
-                    boxShadow: isDropZone ? "0 0 0 2px rgba(20,184,166,0.3)" : undefined,
-                  }}
-                >
+              <div className="flex-1 overflow-y-auto space-y-3 pb-4">
+                {(() => {
+                  const grupo = filteredPatients.filter((p) => normalizeStage(p.status_kanban) === mobileStage);
+                  if (grupo.length === 0) {
+                    return (
+                      <div className="p-8 rounded-2xl border-2 border-dashed border-[var(--border-medium)] text-center text-xs text-[var(--text-muted)]">
+                        <p>Nenhum lead nesta etapa</p>
+                        <button
+                          type="button"
+                          onClick={() => setIsNewModalOpen(true)}
+                          className="mt-2 text-teal-600 dark:text-teal-400 font-bold hover:underline"
+                        >
+                          + Adicionar Lead
+                        </button>
+                      </div>
+                    );
+                  }
+                  return grupo.map((p) => {
+                    const isAiOff = !p.is_ai_active;
+                    const leadScore = getLeadScore(p);
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => handleCardClick(p)}
+                        className="rounded-xl p-4 bg-[var(--bg-surface)] border border-[var(--border-medium)] space-y-3 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${getAvatarColor(p.nome || p.telefone)} flex items-center justify-center text-white font-bold text-xs shrink-0`}>
+                              {getInitials(p.nome, p.telefone)}
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="text-[var(--text-primary)] font-bold text-sm truncate">{p.nome || "Contato WhatsApp"}</h4>
+                              <p className="text-[var(--text-muted)] text-[11px] font-mono">{formatPhone(p.telefone)}</p>
+                            </div>
+                          </div>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${leadScore.bg}`}>{leadScore.label}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]" onClick={(e) => e.stopPropagation()}>
+                          <span className="text-[11px] text-[var(--text-secondary)] font-semibold">
+                            {isAiOff ? "Humano" : "IA Ativa"}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <select
+                              aria-label={`Mover ${p.nome || "contato"} para etapa`}
+                              value={normalizeStage(p.status_kanban)}
+                              onChange={(e) => handleQuickStageMove(p.id, e.target.value)}
+                              className="text-[11px] px-2 py-1 rounded-lg bg-[var(--bg-base)] border border-[var(--border-medium)] text-[var(--text-primary)]"
+                            >
+                              {COLUMNS.map((c) => (
+                                <option key={c.status} value={c.status}>{c.label}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleDoubleClick(p.id)}
+                              className="p-1.5 rounded-lg bg-teal-500/10 text-teal-600 dark:text-teal-400"
+                              title="Abrir no Chat"
+                            >
+                              <MessageSquare size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+
+            {/* Desktop Kanban (>= md) */}
+            <div className="hidden md:block flex-1 min-h-0 overflow-x-auto">
+              <div className="grid grid-cols-4 gap-4 h-full min-w-[960px] pb-4">
+                {COLUMNS.map((col) => {
+                  const grupo = filteredPatients.filter((p) => normalizeStage(p.status_kanban) === col.status);
+                  const isDropZone = dragOver === col.status;
+
+                  return (
+                    <div
+                      key={col.status}
+                      onDragOver={(e) => handleDragOver(e, col.status)}
+                      onDrop={(e) => handleDrop(e, col.status)}
+                      onDragLeave={() => setDragOver(null)}
+                      className="flex flex-col rounded-2xl overflow-hidden transition-all duration-200 bg-[var(--bg-surface)] border"
+                      style={{
+                        borderColor: isDropZone ? col.borderActive : col.borderColor,
+                        background: isDropZone ? col.dragBg : undefined,
+                        boxShadow: isDropZone ? "0 0 0 2px rgba(20,184,166,0.3)" : undefined,
+                      }}
+                    >
                   {/* Cabeçalho da Coluna */}
                   <div
                     className={`px-4 py-3.5 bg-gradient-to-r ${col.headerGrad} shrink-0 border-b border-[var(--border-subtle)] flex items-center justify-between`}
@@ -939,6 +1012,8 @@ export default function FullKanban() {
               );
             })}
           </div>
+            </div>
+          </>
         )}
       </div>
 

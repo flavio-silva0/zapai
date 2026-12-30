@@ -10,10 +10,18 @@
  * - Enterprise: Acima de 500 leads (Personalizado)
  *
  * Precificação calculada para ser a mais acessível do mercado brasileiro,
- * cobrindo custos de IA (Gemini 2.5 Flash-Lite + Embeddings ~R$ 0,018/lead),
+ * cobrindo custos de IA (gemini-3.5-flash-lite + gemini-embedding-001 ~R$ 0,018/lead),
  * Meta Cloud API (conversas receptivas de serviço são gratuitas pela Meta na janela de 24h),
  * taxas de gateway (Asaas PIX R$ 1,99 / Stripe) e infraestrutura, mantendo margem > 80%.
  */
+
+const DEFAULT_SUPPORT_WHATSAPP_NUMBER = "5511962566086";
+const TRIAL_DAILY_AI_QUOTA = 150;
+
+function getSupportWhatsAppNumber() {
+  const cleaned = String(process.env.SUPPORT_WHATSAPP_NUMBER || DEFAULT_SUPPORT_WHATSAPP_NUMBER).replace(/\D/g, "");
+  return cleaned || DEFAULT_SUPPORT_WHATSAPP_NUMBER;
+}
 
 const PLANS = Object.freeze({
   starter: {
@@ -137,7 +145,7 @@ const PLANS = Object.freeze({
     priceMonthly: 249.90,
     priceAnnualMonthly: 219.90,
     priceAnnualTotal: 2638.80,
-    dailyAiQuota: 5000,
+    dailyAiQuota: 6000,
     whatsappNumbers: 99,
     teamMembers: 99,
     popular: false,
@@ -221,7 +229,8 @@ function buildTenantUsageSummary(tenant, currentLeadsCount = 0) {
     leadRangeLabel: planConfig.leadRangeLabel,
     priceMonthly: planConfig.priceMonthly,
     priceAnnualMonthly: planConfig.priceAnnualMonthly,
-    dailyAiQuota: planConfig.dailyAiQuota,
+    dailyAiQuota: isTrial ? TRIAL_DAILY_AI_QUOTA : planConfig.dailyAiQuota,
+    planDailyAiQuota: planConfig.dailyAiQuota,
     currentLeads: count,
     maxLeads: maxLeads === null ? "Ilimitado" : maxLeads,
     isUnlimited,
@@ -268,6 +277,8 @@ module.exports = {
   PLANS,
   PLAN_ORDER,
   VALID_DB_PLANS,
+  TRIAL_DAILY_AI_QUOTA,
+  getSupportWhatsAppNumber,
   getPlanConfig,
   getTenantMaxLeads,
   buildTenantUsageSummary,

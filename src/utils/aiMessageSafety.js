@@ -44,7 +44,7 @@ function normalizeWhitespace(text) {
 
 function hasCommercialIntent(text) {
   const value = String(text || "").toLowerCase();
-  return /saber\s+mais|servi(?:ç|c)os?|valores?|pre(?:ç|c)o|or(?:ç|c)amento|como\s+funciona|ag[eê]ncia|propaganda|marketing|branding/.test(value);
+  return /saber\s+mais|servi(?:ç|c)os?|produtos?|valores?|pre(?:ç|c)o|or(?:ç|c)amento|como\s+funciona|agendar|agendamento|planos?|hor[aá]rios?|atendimento/.test(value);
 }
 
 function getSafeFallback(contextText = "") {
@@ -213,10 +213,8 @@ function looksIncompleteTail(text) {
   if (/[,;]$/.test(clean)) return true;
   if (/["')\]]$/.test(clean) && !/[(\["]/.test(clean.slice(-2))) return false;
 
-  const tail = clean.toLowerCase().split(/\s+/).slice(-3).join(" ");
   const connectorTail = /\b(?:a|o|as|os|de|da|do|das|dos|e|em|para|por|com|sobre|que|se)\s*$/.test(clean.toLowerCase());
   const abruptTail = /\b(?:mas|porque|quando|como|então|entao|al[eé]m)\s*$/.test(clean.toLowerCase());
-  const tinyTail = tail.length <= 8;
   const openParen = (clean.match(/\(/g) || []).length > (clean.match(/\)/g) || []).length;
   const openBracket = (clean.match(/\[/g) || []).length > (clean.match(/\]/g) || []).length;
   const openQuote = (clean.match(/"/g) || []).length % 2 === 1;
@@ -226,7 +224,7 @@ function looksIncompleteTail(text) {
   const danglingVerbStart = /\b(?:criamos|fazemos|trabalhamos|atuamos|somos)\s+\w{1,12},?\s*$/i.test(clean)
     && clean.split(/\s+/).length <= 6;
 
-  return connectorTail || abruptTail || tinyTail || openParen || openBracket || openQuote || shortAfterPunctuation || danglingQualifier || danglingRange || danglingVerbStart;
+  return connectorTail || abruptTail || openParen || openBracket || openQuote || shortAfterPunctuation || danglingQualifier || danglingRange || danglingVerbStart;
 }
 
 function limitText(text, maxChars) {
@@ -392,12 +390,37 @@ function resolveGeminiModel(model, fallbackDefault = "gemini-3.5-flash-lite") {
   return model;
 }
 
+function isRetryableAIError(err) {
+  if (!err || err.quota) return false;
+  const status = err?.status || err?.statusCode || err?.code;
+  if ([400, 401, 403, 413, 422, "400", "401", "403", "413", "422"].includes(status)) {
+    return false;
+  }
+  const message = String(err?.message || err || "").toLowerCase();
+
+  return (
+    [404, 408, 429, 500, 502, 503, 504, "404", "408", "429", "500", "502", "503", "504"].includes(status) ||
+    message.includes("503") ||
+    message.includes("overloaded") ||
+    message.includes("service unavailable") ||
+    message.includes("resource exhausted") ||
+    message.includes("rate limit") ||
+    message.includes("timeout") ||
+    message.includes("deadline") ||
+    message.includes("not found") ||
+    message.includes("no longer available")
+  );
+}
+
 module.exports = {
   DEFAULT_AI_FALLBACK,
   SAFE_ERROR_FALLBACK,
   buildGeminiHistoryFromRows,
   extractAiTextFromProviderResponse,
   getSafeFallback,
+  isRetryableAIError,
+  limitText,
+  normalizeWhitespace,
   resolveGeminiModel,
   sanitizeAiMessage,
   sanitizeAiMessageWithReport,

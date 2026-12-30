@@ -1,4 +1,4 @@
-import { useState, useContext } from "react";
+import { useState, useContext, useEffect } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import { googleSignIn } from "../registrationAuth";
@@ -7,25 +7,54 @@ import { Eye, EyeOff, Lock, UserCheck } from "lucide-react";
 
 export default function Login() {
   const { login, token } = useContext(AuthContext);
-  const [email,   setEmail]   = useState("");
-  const [senha,   setSenha]   = useState("");
-  const [erro,    setErro]    = useState("");
+  const [email, setEmail] = useState("");
+  const [senha, setSenha] = useState("");
+  const [erro, setErro] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
-
   const [slowNotice, setSlowNotice] = useState(false);
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    document.title = "Entrar — ZapAI";
+  }, []);
+
   async function googleLogin() {
-    setLoading(true); setErro("");
-    try { await googleSignIn(); } catch (e) { setErro(e.message); setLoading(false); }
-  }
-  async function recoverPassword() {
-    setLoading(true); setErro(""); setNotice("");
+    setLoading(true);
+    setErro("");
+    setNotice("");
     try {
-      const res = await apiFetch("/api/auth/recover", { method:"POST", body:JSON.stringify({ email }) });
-      const data = await res.json(); if (!res.ok) throw new Error(data.error);
-      setNotice(data.message);
-    } catch (e) { setErro(e.message); } finally { setLoading(false); }
+      await googleSignIn();
+    } catch (e) {
+      setErro(e.message);
+      setLoading(false);
+    }
+  }
+
+  async function recoverPassword() {
+    const cleanEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErro("Informe seu e-mail de acesso acima antes de solicitar a recuperação de senha.");
+      setNotice("");
+      document.getElementById("login-email")?.focus();
+      return;
+    }
+    setLoading(true);
+    setErro("");
+    setNotice("");
+    try {
+      const res = await apiFetch("/api/auth/recover", {
+        method: "POST",
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setNotice(data.message || "Enviamos um link de redefinição para o seu e-mail.");
+    } catch (e) {
+      setErro(e.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   if (token) return <Navigate to="/painel" replace />;
@@ -34,6 +63,7 @@ export default function Login() {
     e.preventDefault();
     if (loading) return;
     setErro("");
+    setNotice("");
     setLoading(true);
     setSlowNotice(false);
 
@@ -42,7 +72,7 @@ export default function Login() {
     const slowTimer = setTimeout(() => setSlowNotice(true), 3500);
 
     try {
-      const res  = await apiFetch("/api/auth/login", {
+      const res = await apiFetch("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password: senha }),
         signal: controller.signal,
@@ -66,22 +96,21 @@ export default function Login() {
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row font-body bg-[var(--bg-base)] text-[var(--text-primary)]">
-      
       {/* ══════════════════════════════════════════════════════
           ESQUERDA — FORMULÁRIO
       ══════════════════════════════════════════════════════ */}
       <div className="flex-1 flex flex-col justify-center px-8 lg:px-16 py-12 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)]">
         <div className="w-full max-w-sm mx-auto">
           <Link to="/" className="inline-block mb-10 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded-lg">
-            <img 
-              src="/zapai-logo-dark.png" 
-              alt="ZapAI Logo" 
-              className="h-14 md:h-16 w-auto object-contain block dark:hidden" 
+            <img
+              src="/zapai-logo-dark.png"
+              alt="ZapAI Logo"
+              className="h-14 md:h-16 w-auto object-contain block dark:hidden"
             />
-            <img 
-              src="/zapai-logo-light.png" 
-              alt="ZapAI Logo" 
-              className="h-14 md:h-16 w-auto object-contain hidden dark:block" 
+            <img
+              src="/zapai-logo-light.png"
+              alt="ZapAI Logo"
+              className="h-14 md:h-16 w-auto object-contain hidden dark:block"
             />
           </Link>
 
@@ -90,13 +119,21 @@ export default function Login() {
             Bem-vindo de volta ao painel de atendimento.
           </p>
 
-          <button type="button" onClick={googleLogin} disabled={loading} className="btn-outline w-full h-12 mb-5">Entrar com Google / Gmail</button>
-          {notice && <p role="status" className="text-sm text-teal-600 mb-4">{notice}</p>}
+          <button type="button" onClick={googleLogin} disabled={loading} className="btn-outline w-full h-12 mb-5">
+            Entrar com Google / Gmail
+          </button>
+
+          {notice && (
+            <p role="status" className="p-3.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-sm text-teal-700 dark:text-teal-300 mb-4 font-medium">
+              {notice}
+            </p>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-5">
             {erro && (
-              <div className="bg-rose-500/10 border border-rose-500/30 text-rose-500 p-4 rounded-xl text-sm font-medium flex gap-2 items-center">
-                <Lock size={16} />
-                {erro}
+              <div role="alert" className="bg-rose-500/10 border border-rose-500/30 text-rose-500 p-4 rounded-xl text-sm font-medium flex gap-2 items-center">
+                <Lock size={16} className="shrink-0" />
+                <span>{erro}</span>
               </div>
             )}
 
@@ -122,7 +159,12 @@ export default function Login() {
                 <label htmlFor="login-password" className="block text-sm font-bold text-[var(--text-primary)]">
                   Senha
                 </label>
-                <button type="button" className="text-xs font-semibold text-teal-600 hover:text-teal-700 hover:underline transition">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={recoverPassword}
+                  className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline transition disabled:opacity-50"
+                >
                   Esqueci a senha
                 </button>
               </div>
@@ -164,12 +206,10 @@ export default function Login() {
               </p>
             )}
           </form>
-          <button type="button" disabled={loading} onClick={recoverPassword} className="text-sm text-teal-600 mt-4">Esqueci minha senha — enviar link por e-mail</button>
-
 
           <div className="mt-8 text-center text-sm text-[var(--text-secondary)]">
             Não tem uma conta?{" "}
-            <Link to="/cadastro" className="font-bold text-teal-600 hover:text-teal-700 hover:underline">
+            <Link to="/cadastro" className="font-bold text-teal-600 dark:text-teal-400 hover:underline">
               Crie agora
             </Link>
           </div>
@@ -184,11 +224,11 @@ export default function Login() {
           <div className="w-16 h-16 bg-[#2a2a2a] rounded-2xl flex items-center justify-center text-teal-400 mb-8 border border-[#333] shadow-md">
             <UserCheck size={32} />
           </div>
-          
+
           <h2 className="text-3xl font-black text-white leading-tight mb-6 tracking-tight">
             Seu atendimento sob controle.
           </h2>
-          
+
           <div className="space-y-6">
             <div className="border-l-2 border-teal-600/60 pl-4">
               <p className="font-bold text-white text-sm mb-1">Métricas que importam</p>
@@ -205,7 +245,6 @@ export default function Login() {
           </div>
         </div>
       </div>
-      
     </div>
   );
 }

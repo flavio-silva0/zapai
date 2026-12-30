@@ -124,6 +124,19 @@ async function ensureCustomerPortal() {
     portalParams.append("features[subscription_cancel][mode]", "at_period_end");
     portalParams.append("default_return_url", `${FRONTEND_URL}/painel/configuracoes?section=billing`);
 
+    const { data: existingPortals } = await stripeClient.get("/billing_portal/configurations?limit=20");
+    const activePortal = (existingPortals?.data || []).find((cfg) => cfg.active && cfg.is_default)
+      || (existingPortals?.data || []).find((cfg) => cfg.active);
+
+    if (activePortal) {
+      const { data: updatedPortal } = await stripeClient.post(
+        `/billing_portal/configurations/${activePortal.id}`,
+        portalParams.toString()
+      );
+      console.log(`   ℹ️  Portal do Cliente existente reutilizado e atualizado (${updatedPortal.id})`);
+      return;
+    }
+
     const { data: portalConfig } = await stripeClient.post(
       "/billing_portal/configurations",
       portalParams.toString()
@@ -143,25 +156,32 @@ async function ensureWebhookEndpoint() {
   }
 
   const webhookUrl = `${BACKEND_PUBLIC_URL}/api/billing/webhooks/stripe`;
+  const desiredEvents = [
+    "checkout.session.completed",
+    "checkout.session.async_payment_succeeded",
+    "invoice.paid",
+    "invoice.payment_failed",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
+    "customer.subscription.paused",
+  ];
   const { data: existingHooks } = await stripeClient.get("/webhook_endpoints?limit=50");
   const found = (existingHooks.data || []).find((w) => w.url === webhookUrl);
 
   if (found) {
-    console.log(`   ℹ️  Webhook já registrado para: ${webhookUrl} (${found.id})`);
-    console.log("   (Nota: O segredo whsec_ só é exibido pela Stripe no momento da criação. Caso precise de um novo, exclua o webhook no painel da Stripe e rode este script novamente.)");
+    const updateParams = new URLSearchParams();
+    desiredEvents.forEach((ev) => updateParams.append("enabled_events[]", ev));
+    await stripeClient.post(`/webhook_endpoints/${found.id}`, updateParams.toString());
+    console.log(`   ℹ️  Webhook já registrado e eventos atualizados: ${webhookUrl} (${found.id})`);
+    console.log("   ⚠️  ATENÇÃO: A Stripe não reexibe o Signing Secret (whsec_...) de webhooks já existentes.");
+    console.log("   👉 Acesse Stripe Dashboard → Developers → Webhooks, copie o Signing Secret e defina STRIPE_WEBHOOK_SECRET no .env/produção.");
     return null;
   }
 
   const wParams = new URLSearchParams();
   wParams.append("url", webhookUrl);
   wParams.append("description", "Webhook Oficial ZapAI SaaS (Ativação de Planos e Limites de Leads)");
-  [
-    "checkout.session.completed",
-    "invoice.paid",
-    "invoice.payment_failed",
-    "customer.subscription.deleted",
-    "customer.subscription.paused",
-  ].forEach((ev) => wParams.append("enabled_events[]", ev));
+  desiredEvents.forEach((ev) => wParams.append("enabled_events[]", ev));
 
   const { data: createdHook } = await stripeClient.post("/webhook_endpoints", wParams.toString());
   console.log(`   ✅ Webhook criado com sucesso: ${createdHook.url}`);

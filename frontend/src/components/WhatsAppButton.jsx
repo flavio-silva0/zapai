@@ -11,13 +11,14 @@ export default function WhatsAppButton() {
       rel="noopener noreferrer"
       className="wapp-float"
       aria-label="Falar com suporte via WhatsApp"
+      title="Falar com suporte via WhatsApp"
     >
       {/* WhatsApp SVG icon */}
       <svg
         xmlns="http://www.w3.org/2000/svg"
         viewBox="0 0 32 32"
-        width="30"
-        height="30"
+        width="26"
+        height="26"
         fill="white"
         style={{ position: 'relative', zIndex: 1 }}
       >

@@ -15,17 +15,21 @@ export default function Chat() {
 
   const botName = isSuperAdmin
     ? "Admin"
-    : (tenant?.bot_name || tenant?.botName || config?.botName || "Assistente");
+    : tenant?.bot_name || tenant?.botName || config?.botName || "Assistente";
   const botEmoji = isSuperAdmin
     ? "⚙️"
-    : (tenant?.bot_emoji || tenant?.botEmoji || config?.botEmoji || "🤖");
+    : tenant?.bot_emoji || tenant?.botEmoji || config?.botEmoji || "🤖";
 
-  const [patients, setPatients]               = useState([]);
+  const [patients, setPatients] = useState([]);
   const [selectedPatient, setSelectedPatient] = useState(null);
-  const [loading, setLoading]                 = useState(true);
-  const [searchParams]                        = useSearchParams();
+  const [loading, setLoading] = useState(true);
+  const [searchParams] = useSearchParams();
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
 
-  const [searchQuery, setSearchQuery]         = useState("");
+  useEffect(() => {
+    const qParam = searchParams.get("q");
+    if (qParam !== null) setSearchQuery(qParam);
+  }, [searchParams]);
 
   const fetchPatients = useCallback(async () => {
     try {
@@ -55,7 +59,9 @@ export default function Chat() {
     return nameMatch || phoneMatch;
   });
 
-  useEffect(() => { fetchPatients(); }, [fetchPatients]);
+  useEffect(() => {
+    fetchPatients();
+  }, [fetchPatients]);
 
   useEffect(() => {
     if (loading || patients.length === 0) return;
@@ -73,7 +79,6 @@ export default function Chat() {
         const msg = JSON.parse(e.data);
         fetchPatients();
         window.dispatchEvent(new CustomEvent("zapai:new_message", { detail: msg }));
-        window.dispatchEvent(new CustomEvent("dentistai:new_message", { detail: msg }));
       } catch (err) {
         console.error("Erro ao processar mensagem SSE:", err);
       }
@@ -92,10 +97,8 @@ export default function Chat() {
 
   return (
     <div className="flex h-full overflow-hidden bg-[var(--bg-base)] relative">
-
-      {/* ── Inner Sidebar (Contatos) — no mobile só aparece quando nenhum contato está aberto ── */}
+      {/* ── Inner Sidebar (Contatos) ── */}
       <aside className={`w-full md:w-80 flex flex-col z-10 shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-medium)] ${selectedPatient ? "hidden md:flex" : "flex"}`}>
-        {/* Header */}
         <div className="px-4 py-4 flex items-center justify-between border-b border-[var(--border-medium)] bg-[var(--bg-surface)]">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-teal-500/10 text-teal-600 dark:bg-teal-500/20 dark:text-teal-400 flex items-center justify-center shrink-0">
@@ -103,25 +106,22 @@ export default function Chat() {
             </div>
             <div>
               <h2 className="text-sm font-bold text-[var(--text-primary)]">Contatos e Conversas</h2>
-              {!loading && (
-                <p className="text-[var(--text-muted)] text-[11px] font-medium">{patients.length} contatos</p>
-              )}
+              {!loading && <p className="text-[var(--text-muted)] text-[11px] font-medium">{patients.length} contatos</p>}
             </div>
           </div>
         </div>
 
-        {/* Busca de contatos */}
         <div className="p-2 border-b border-[var(--border-medium)] bg-[var(--bg-surface)]">
           <input
             type="text"
             placeholder="Buscar por nome ou número..."
+            aria-label="Buscar conversas por nome ou número"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full text-xs px-3 py-1.5 rounded-lg bg-[var(--bg-base)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-hidden focus:border-teal-500"
           />
         </div>
 
-        {/* List */}
         <div className="flex-1 overflow-y-auto p-3 bg-[var(--bg-base)]/40">
           {loading ? (
             <div className="flex flex-col items-center justify-center h-32 gap-3">
@@ -131,22 +131,18 @@ export default function Chat() {
               <p className="text-[var(--text-muted)] text-xs">Carregando contatos...</p>
             </div>
           ) : (
-            <KanbanBoard
-              patients={filteredPatients}
-              selectedId={selectedPatient?.id}
-              onSelect={setSelectedPatient}
-            />
+            <KanbanBoard patients={filteredPatients} selectedId={selectedPatient?.id} onSelect={setSelectedPatient} />
           )}
         </div>
       </aside>
 
-      {/* ── Chat Area — no mobile ocupa 100% da tela quando há contato selecionado ── */}
+      {/* ── Chat Area ── */}
       <div className={`flex-1 flex flex-col z-0 min-w-0 bg-[var(--bg-base)] ${!selectedPatient ? "hidden md:flex" : "flex"}`}>
         {selectedPatient ? (
           <div className="flex flex-col h-full w-full">
-            {/* Botão voltar para mobile (UX-004) */}
             <div className="md:hidden px-3 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-medium)] flex items-center">
               <button
+                type="button"
                 onClick={() => setSelectedPatient(null)}
                 className="flex items-center gap-1.5 text-xs font-semibold text-teal-600 dark:text-teal-400 hover:opacity-80 py-1 px-2 rounded-lg bg-teal-500/10"
               >

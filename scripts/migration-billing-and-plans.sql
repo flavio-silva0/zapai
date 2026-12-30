@@ -46,7 +46,7 @@ create table if not exists public.billing_invoices (
   payment_method    text not null default 'PIX',
   amount_brl        numeric(10, 2) not null,
   status            text not null default 'pending'
-                    check (status in ('pending', 'paid', 'overdue', 'canceled', 'refunded')),
+                    check (status in ('pending', 'paid', 'overdue', 'failed', 'canceled', 'refunded')),
   invoice_url       text,
   pix_qr_code       text,
   pix_copy_paste    text,
@@ -60,7 +60,30 @@ create table if not exists public.billing_invoices (
 create index if not exists idx_billing_invoices_tenant_id on public.billing_invoices(tenant_id);
 create index if not exists idx_billing_invoices_external_id on public.billing_invoices(external_id);
 
--- 4. Segurança RLS para billing_invoices
+create or replace function public.set_updated_at_timestamp()
+returns trigger language plpgsql set search_path = public, pg_temp as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_billing_invoices_updated_at on public.billing_invoices;
+create trigger trg_billing_invoices_updated_at
+  before update on public.billing_invoices
+  for each row execute function public.set_updated_at_timestamp();
+
+-- 3b. Idempotência de eventos de webhook de billing (Stripe / Asaas)
+create table if not exists public.billing_webhook_events (
+  provider     text not null,
+  event_id     text not null,
+  event_type   text,
+  payload      jsonb,
+  processed_at timestamptz not null default now(),
+  primary key (provider, event_id)
+);
+
+-- 4. Segurança RLS para billing_invoices e billing_webhook_events
 alter table public.billing_invoices enable row level security;
 revoke all on public.billing_invoices from public, anon, authenticated;
 grant all on public.billing_invoices to service_role;
@@ -68,6 +91,14 @@ grant all on public.billing_invoices to service_role;
 drop policy if exists "service_role full access billing_invoices" on public.billing_invoices;
 create policy "service_role full access billing_invoices"
   on public.billing_invoices to service_role using (true) with check (true);
+
+alter table public.billing_webhook_events enable row level security;
+revoke all on public.billing_webhook_events from public, anon, authenticated;
+grant all on public.billing_webhook_events to service_role;
+
+drop policy if exists "service_role full access billing_webhook_events" on public.billing_webhook_events;
+create policy "service_role full access billing_webhook_events"
+  on public.billing_webhook_events to service_role using (true) with check (true);
 
 -- 5. Função RPC check_tenant_lead_capacity: verifica capacidade de leads no banco
 create or replace function public.check_tenant_lead_capacity(p_tenant_id uuid)

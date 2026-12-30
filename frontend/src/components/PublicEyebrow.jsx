@@ -1,5 +1,3 @@
-import React from "react";
-
 export default function PublicEyebrow({ children, variant = "pill", className = "" }) {
   if (variant === "text") {
     return (

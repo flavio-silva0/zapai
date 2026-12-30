@@ -1,10 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useContext } from "react";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../api";
+import { AuthContext } from "../context/AuthContext";
 import {
   Users, MessageSquare, Activity, TrendingUp,
   ArrowRight, CheckCircle2, Clock, Bot, MessageCircle,
-  BookOpen, Sparkles, Radio, FlaskConical
+  BookOpen, Sparkles, Radio, FlaskConical, Circle
 } from "lucide-react";
 
 // SVG Bar Chart Component
@@ -124,11 +125,13 @@ function ConvoItem({ patient }) {
 }
 
 const WEEKDAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
-const DAY_MAP = [1, 2, 3, 4, 5, 6, 0]; // Seg..Dom mapping to Date.getDay()
+const DAY_MAP = [1, 2, 3, 4, 5, 6, 0];
 
 export default function Home() {
+  const { tenant, user } = useContext(AuthContext);
   const [stats, setStats] = useState(null);
   const [patients, setPatients] = useState([]);
+  const [knowledgeCount, setKnowledgeCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [animateIn, setAnimateIn] = useState(false);
   const [referenceTime, setReferenceTime] = useState(0);
@@ -136,12 +139,14 @@ export default function Home() {
   useEffect(() => {
     setReferenceTime(Date.now());
     Promise.all([
-      apiFetch("/api/stats").then((r) => r.json()).catch(() => null),
-      apiFetch("/api/patients").then((r) => r.json()).catch(() => []),
+      apiFetch("/api/stats").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      apiFetch("/api/patients").then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      apiFetch("/api/admin/knowledge").then((r) => (r.ok ? r.json() : [])).catch(() => []),
     ])
-      .then(([statsData, patientsData]) => {
+      .then(([statsData, patientsData, knowledgeData]) => {
         setStats(statsData);
         setPatients(Array.isArray(patientsData) ? patientsData : []);
+        setKnowledgeCount(Array.isArray(knowledgeData) ? knowledgeData.length : 0);
       })
       .catch((err) => console.error("Erro carregando dados da Home:", err))
       .finally(() => {
@@ -188,11 +193,60 @@ export default function Home() {
   const totalPacientes = stats?.total || 0;
   const aiAtivo = stats?.aiAtivo || 0;
   const totalMensagens = stats?.totalMensagens || 0;
-  const resolucaoRate = totalPacientes > 0 ? Math.round((aiAtivo / totalPacientes) * 100) : (totalMensagens > 0 ? 100 : 0);
+  const resolucaoRate = totalPacientes > 0 ? Math.round((aiAtivo / totalPacientes) * 100) : 0;
+
+  // Onboarding Checklist State
+  const hasPrompt = Boolean(tenant?.prompt_text && tenant.prompt_text.trim().length > 40);
+  const hasKnowledge = knowledgeCount > 0;
+  const tenantId = tenant?.id || "anon";
+  let hasSandboxTest = false;
+  try {
+    hasSandboxTest =
+      Boolean(localStorage.getItem(`zapai_sandbox_tested_${tenantId}`)) ||
+      Boolean(localStorage.getItem(`sandbox_history_${tenantId}_${user?.id || "anon"}`));
+  } catch {}
+  const hasWhatsApp = Boolean(tenant?.phone_number_id);
+
+  const onboardingSteps = [
+    {
+      id: "ia",
+      title: "1. Personalidade & Nicho",
+      desc: "Defina tom de voz, resumo e objetivo do negócio",
+      done: hasPrompt,
+      to: "/painel/ia",
+      cta: hasPrompt ? "Ajustar" : "Configurar IA",
+    },
+    {
+      id: "rag",
+      title: "2. Base de Conhecimento",
+      desc: "Adicione preços, FAQs, PDFs ou link do seu site",
+      done: hasKnowledge,
+      to: "/painel/treinamento",
+      cta: hasKnowledge ? `${knowledgeCount} itens` : "Treinar IA",
+    },
+    {
+      id: "test",
+      title: "3. Testar no Simulador",
+      desc: "Valide as respostas da atendente antes de ir ao ar",
+      done: hasSandboxTest,
+      to: "/painel/test",
+      cta: hasSandboxTest ? "Testar novamente" : "Abrir Simulador",
+    },
+    {
+      id: "wa",
+      title: "4. Ativar WhatsApp Oficial",
+      desc: "Conecte seu número via Meta Cloud API",
+      done: hasWhatsApp,
+      to: "/painel/canais",
+      cta: hasWhatsApp ? "Gerenciar" : "Conectar Agora",
+    },
+  ];
+  const completedSteps = onboardingSteps.filter((s) => s.done).length;
+  const onboardingDone = completedSteps === onboardingSteps.length;
 
   const metricCards = [
     {
-      label: "Resolução Automatizada",
+      label: "Condução por IA",
       value: `${resolucaoRate}%`,
       subValue: totalPacientes > 0 ? `${aiAtivo} de ${totalPacientes} com IA ativa` : "Pronto para atender",
       icon: CheckCircle2,
@@ -210,13 +264,13 @@ export default function Home() {
       tag: totalPacientes > 0 ? "WhatsApp" : "Sem fila",
     },
     {
-      label: "Velocidade de Resposta",
-      value: "~3s",
-      subValue: "Tempo médio via IA oficial",
+      label: "Disponibilidade IA",
+      value: "24/7",
+      subValue: hasWhatsApp ? "Atendimento contínuo ativo" : "Aguardando canal WhatsApp",
       icon: Clock,
       gradient: "from-[#f59e0b] to-[#ef4444]",
       glowColor: "rgba(245,158,11,0.2)",
-      tag: "Instantâneo",
+      tag: hasWhatsApp ? "Online" : "Setup",
     },
     {
       label: "Total de Mensagens",
@@ -229,7 +283,6 @@ export default function Home() {
     },
   ];
 
-  // Real weekly volume calculation from real patients within the last 7 days
   const baseTime = referenceTime || 0;
   const sevenDaysAgo = baseTime ? baseTime - 7 * 24 * 60 * 60 * 1000 : 0;
   const chartData = WEEKDAYS.map((label, i) => {
@@ -261,7 +314,7 @@ export default function Home() {
             Visão Geral
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">
-            {stats?.clinica || stats?.nome || "Painel de Atendimento"} · Dados em tempo real
+            {stats?.clinica || stats?.nome || tenant?.nome || "Painel de Atendimento"} · Dados em tempo real
           </p>
         </div>
 
@@ -286,27 +339,79 @@ export default function Home() {
         </div>
       </header>
 
+      {/* ── Checklist de Onboarding em 4 passos ── */}
+      {!onboardingDone && (
+        <section aria-label="Primeiros passos no ZapAI" className="bg-[var(--bg-surface)] border border-teal-500/30 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                <Sparkles size={15} className="text-teal-600 dark:text-teal-400" />
+                Coloque sua atendente no ar em 5 minutos
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                Siga os 4 passos abaixo para configurar, testar e ativar seu atendimento no WhatsApp.
+              </p>
+            </div>
+            <span className="text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-500/10 border border-teal-500/25 px-3 py-1 rounded-full self-start sm:self-center">
+              {completedSteps}/4 concluídos
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            {onboardingSteps.map((step) => (
+              <Link
+                key={step.id}
+                to={step.to}
+                className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-3 ${
+                  step.done
+                    ? "bg-emerald-500/5 border-emerald-500/25 hover:border-emerald-500/40"
+                    : "bg-[var(--bg-base)] border-[var(--border-medium)] hover:border-teal-500/50"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  {step.done ? (
+                    <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <Circle size={16} className="text-[var(--text-muted)] shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[var(--text-primary)]">{step.title}</p>
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">{step.desc}</p>
+                  </div>
+                </div>
+                <span className={`text-[11px] font-bold flex items-center gap-1 ${
+                  step.done ? "text-emerald-700 dark:text-emerald-400" : "text-teal-700 dark:text-teal-400"
+                }`}>
+                  {step.cta}
+                  <ArrowRight size={11} />
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* ── Plan & Lead Capacity Bar ── */}
       {stats?.usage && (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-bold text-[var(--text-primary)] flex items-center gap-2">
-                <Users size={14} className="text-cyan-400" />
+                <Users size={14} className="text-cyan-600 dark:text-cyan-400" />
                 Plano {stats.usage.planName} ({stats.usage.leadRangeLabel})
               </span>
               <span className="font-mono font-bold text-[var(--text-primary)]">
                 {stats.usage.currentLeads} / {stats.usage.maxLeads} leads ({stats.usage.usagePercent}%)
               </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-slate-800/80 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800/80 overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${
                   stats.usage.limitReached
                     ? "bg-red-500"
                     : stats.usage.nearLimit
                       ? "bg-amber-500"
-                      : "bg-gradient-to-r from-cyan-400 to-emerald-400"
+                      : "bg-gradient-to-r from-cyan-500 to-emerald-500"
                 }`}
                 style={{ width: `${Math.min(100, Math.max(2, stats.usage.usagePercent || 0))}%` }}
               />
@@ -317,7 +422,7 @@ export default function Home() {
             className={`text-xs font-bold px-4 py-2 rounded-xl shrink-0 text-center transition-all ${
               stats.usage.limitReached || stats.usage.nearLimit
                 ? "bg-amber-500 text-slate-950 hover:bg-amber-400"
-                : "bg-cyan-500/15 text-cyan-400 border border-cyan-500/25 hover:bg-cyan-500/25"
+                : "bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border border-cyan-500/25 hover:bg-cyan-500/25"
             }`}
           >
             {stats.usage.limitReached ? "Liberar Mais Leads" : "Gerenciar Plano"}
@@ -334,7 +439,6 @@ export default function Home() {
             className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-5 relative overflow-hidden transition-all hover:shadow-md animate-fade-up"
             style={{ animationDelay: `${i * 70}ms`, animationFillMode: "both" }}
           >
-            {/* Glow orb */}
             <div
               className="absolute -top-8 -right-8 w-28 h-28 rounded-full blur-2xl pointer-events-none opacity-40"
               style={{ background: card.glowColor }}
@@ -368,7 +472,6 @@ export default function Home() {
 
       {/* ── Bottom Grid ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pb-8">
-        {/* Real Conversations Feed */}
         <div className="lg:col-span-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden animate-fade-up delay-200">
           <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
             <div className="flex items-center gap-2.5">
@@ -402,14 +505,14 @@ export default function Home() {
                   Nenhum atendimento registrado ainda
                 </p>
                 <p className="text-xs text-[var(--text-muted)] max-w-sm mb-5 leading-relaxed">
-                  Assim que clientes enviarem mensagens pelo WhatsApp ou você testar no Sandbox, os atendimentos aparecerão aqui em tempo real.
+                  Configure a personalidade do seu negócio, teste no Simulador ou conecte seu WhatsApp para começar a receber clientes em tempo real.
                 </p>
                 <div className="flex flex-wrap gap-2.5 justify-center">
-                  <Link to="/painel/test" className="btn-primary text-xs py-2 px-4">
-                    Abrir Chat de Testes
+                  <Link to="/painel/ia" className="btn-primary text-xs py-2 px-4">
+                    Configurar IA
                   </Link>
-                  <Link to="/painel/canais" className="btn-outline text-xs py-2 px-4">
-                    Conectar WhatsApp
+                  <Link to="/painel/test" className="btn-outline text-xs py-2 px-4">
+                    Abrir Simulador
                   </Link>
                 </div>
               </div>
@@ -417,9 +520,7 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Right Column */}
         <div className="space-y-4">
-          {/* Resolution Rate Widget */}
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-5 animate-fade-up delay-300">
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -433,7 +534,7 @@ export default function Home() {
               <RingProgress
                 value={stats?.aiAtivo || 0}
                 max={Math.max(totalPacientes, 1)}
-                label="Auto-resolvido"
+                label="Com IA"
                 color="#06b6d4"
                 size={72}
               />
@@ -454,7 +555,6 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Volume Chart */}
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-5 animate-fade-up delay-400">
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -468,7 +568,6 @@ export default function Home() {
             <BarChart data={chartData} />
           </div>
 
-          {/* Quick Actions */}
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 animate-fade-up delay-500">
             <p className="text-[11px] font-bold uppercase tracking-widest mb-3 text-[var(--text-muted)]">
               Ações Rápidas
@@ -497,7 +596,7 @@ export default function Home() {
                   bg: "bg-indigo-500/10 border border-indigo-500/20",
                 },
                 {
-                  label: "Testar no Sandbox",
+                  label: "Testar no Simulador",
                   to: "/painel/test",
                   icon: FlaskConical,
                   iconColor: "text-teal-600 dark:text-teal-400",

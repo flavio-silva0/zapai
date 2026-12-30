@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  MessageCircle, ArrowRight, Check, ChevronRight, Clock,
-  Users, BookOpen, Sliders, Send, AlertCircle, Phone,
-  Calendar, Scissors, Utensils, Building2, Car,
-  ShoppingBag, PawPrint, Wrench, Briefcase,
-  Sparkles, Smile, Ban, Zap
+  MessageCircle, ArrowRight,
+  BookOpen, AlertCircle,
+  Scissors, Utensils, Building2, Car,
+  ShoppingBag, PawPrint, Briefcase,
+  Sparkles
 } from 'lucide-react';
 
 const SEGMENTS = {

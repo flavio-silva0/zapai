@@ -27,7 +27,11 @@ screenshot_*.png
 
 # Evidências locais, análises com dados reais e backups operacionais
 /audit-2026-09-09/
+docs/audit-*
+*.zip
 /docs/qa-contact-insights/
 /docs/qa-registration/
+scripts/brand_output/
+scripts/test_*.png
 .agents/
 

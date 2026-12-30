@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import {
-  TrendingUp, MessageSquare, Clock, Star, Download,
-  BarChart2, ArrowUp, ArrowDown, Users, Zap, RefreshCw, Activity
+  MessageSquare, Clock, Download,
+  BarChart2, Zap, RefreshCw, Activity
 } from "lucide-react";
 import { apiFetch } from "../api";
 
@@ -60,7 +60,7 @@ function DonutChart({ segments, size = 100 }) {
             strokeDasharray={`${dashArray} ${circumference - dashArray}`}
             strokeDashoffset={-currentOffset}
             strokeLinecap="round"
-            style={{ transform: "rotate(-90deg)", transformOrigin: "50% 50%", transition: "stroke-dasharray 1s ease" }}
+            style={{ transition: "stroke-dasharray 1s ease" }}
           />
         );
       })}
@@ -182,7 +182,6 @@ export default function Analytics() {
 
   const dailyCounts = chartData.counts;
   const periodTotalConversations = chartData.periodTotal;
-  const maxVolume = chartData.maxCount;
 
   const handleExportCSV = () => {
     const headers = ["ID", "Nome", "Telefone", "Status Kanban", "IA Ativa", "Criado Em"];
@@ -277,6 +276,18 @@ export default function Analytics() {
 
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-6xl">
+      {loading && (
+        <div className="space-y-6 animate-pulse">
+          <div className="h-8 w-64 rounded-xl bg-slate-200 dark:bg-slate-800" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-36 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+            ))}
+          </div>
+          <div className="h-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]" />
+        </div>
+      )}
+      {!loading && (<>
 
       {/* ── Header ── */}
       <header className="flex items-start justify-between gap-4 flex-wrap">
@@ -484,13 +495,14 @@ export default function Analytics() {
 
               {/* AI vs Human breakdown */}
               <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-                <span>Condução IA: <strong className="text-emerald-400">{aiAtivo}</strong></span>
-                <span>Intervenção Humana: <strong className="text-amber-400">{humanoCount}</strong></span>
+                <span>Condução IA: <strong className="text-emerald-600 dark:text-emerald-400">{aiAtivo}</strong></span>
+                <span>Intervenção Humana: <strong className="text-amber-600 dark:text-amber-400">{humanoCount}</strong></span>
               </div>
             </div>
           </div>
         </div>
       </div>
+      </>)}
     </div>
   );
 }

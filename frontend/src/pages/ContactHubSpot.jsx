@@ -1,13 +1,14 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
+import ContactMemory from "../components/ContactMemory";
 import {
-  ArrowLeft, ExternalLink, Phone, Copy, Check, Bot, User,
-  Sparkles, Flame, Sun, Snowflake, Tag, MessageSquare, Send,
-  Edit3, Save, X, RefreshCw, Calendar, Clock, DollarSign,
-  Briefcase, CheckCircle2, AlertCircle, Plus, ChevronRight,
+  ArrowLeft, ExternalLink, Phone, Copy, Check, Bot,
+  Sparkles, Flame, Tag, MessageSquare, Send,
+  Edit3, Save, X, RefreshCw, Clock, DollarSign,
+  CheckCircle2, AlertCircle, ChevronRight,
   ShieldCheck, ArrowUpRight, CheckCheck, ListTodo, FileText,
-  Building, MapPin, Mail, ThumbsUp, HelpCircle, Trash2
+  Building, MapPin, Mail, Trash2
 } from "lucide-react";
 
 // ── Utilitários ──────────────────────────────────────────────
@@ -112,54 +113,15 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
 
   // Feedback de cópia
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const messagesEndRef = useRef(null);
   const insightsRequestsRef = useRef(new Map());
   const activeContactRef = useRef(contactId);
   activeContactRef.current = contactId;
 
-  // Carrega dados completos do contato e histórico de mensagens
-  const loadData = async (forceInsights = false) => {
-    if (!contactId) return;
-    try {
-      setLoading(true);
-      setError("");
-
-      const [pRes, mRes] = await Promise.all([
-        apiFetch(`/api/patients/${contactId}`),
-        apiFetch(`/api/patients/${contactId}/messages?limit=200`),
-      ]);
-
-      if (!pRes.ok) throw new Error("Contato não encontrado ou sem permissão.");
-      const pData = await pRes.json();
-      const mData = mRes.ok ? await mRes.json() : [];
-      if (activeContactRef.current !== contactId) return;
-
-      const mem = getSafeMemory(pData.ai_memory);
-      setPatient(pData);
-      setMessages(mData || []);
-      setNameInput(pData.nome || "");
-      setEmailInput(mem.email || "");
-      setCityInput(mem.city || "");
-      setDealValueInput(mem.deal_value || "");
-      setDealServiceInput(mem.deal_service || "");
-
-      // Insights pré-existentes na memória
-      const savedInsights = mem.ai_insights;
-      const hasCompleteAnalysis = savedInsights?.schema_version === 2 && savedInsights?.source === "ai";
-      setAiInsights(hasCompleteAnalysis ? savedInsights : null);
-      if (forceInsights || !hasCompleteAnalysis) {
-        // Gera novos insights
-        fetchAiInsights();
-      }
-    } catch (err) {
-      if (activeContactRef.current === contactId) setError(err.message);
-    } finally {
-      if (activeContactRef.current === contactId) setLoading(false);
-    }
-  };
-
-  const fetchAiInsights = async () => {
+  const fetchAiInsights = useCallback(async () => {
     if (!contactId) return;
     if (insightsRequestsRef.current.has(contactId)) return;
     insightsRequestsRef.current.set(contactId, true);
@@ -169,25 +131,66 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
       const res = await apiFetch(`/api/patients/${contactId}/ai-insights`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Não foi possível gerar o resumo. Tente novamente.");
-      if (res.ok) {
-        if (activeContactRef.current !== contactId) return;
-        setAiInsights(data);
-        setPatient(prev => prev ? { ...prev, ai_memory: { ...getSafeMemory(prev.ai_memory), ai_insights: data } } : prev);
-      }
+      if (activeContactRef.current !== contactId) return;
+      setAiInsights(data);
+      setPatient((prev) =>
+        prev ? { ...prev, ai_memory: { ...getSafeMemory(prev.ai_memory), ai_insights: data } } : prev
+      );
     } catch (err) {
       if (activeContactRef.current === contactId) setInsightsError(err.message);
     } finally {
       insightsRequestsRef.current.delete(contactId);
       if (activeContactRef.current === contactId) setAnalyzingAi(false);
     }
-  };
+  }, [contactId]);
+
+  const loadData = useCallback(
+    async (forceInsights = false) => {
+      if (!contactId) return;
+      try {
+        setLoading(true);
+        setError("");
+
+        const [pRes, mRes] = await Promise.all([
+          apiFetch(`/api/patients/${contactId}`),
+          apiFetch(`/api/patients/${contactId}/messages?limit=200`),
+        ]);
+
+        if (!pRes.ok) throw new Error("Contato não encontrado ou sem permissão.");
+        const pData = await pRes.json();
+        const mData = mRes.ok ? await mRes.json() : [];
+        if (activeContactRef.current !== contactId) return;
+
+        const mem = getSafeMemory(pData.ai_memory);
+        setPatient(pData);
+        setMessages(mData || []);
+        setNameInput(pData.nome || "");
+        setEmailInput(mem.email || "");
+        setCityInput(mem.city || "");
+        setDealValueInput(mem.deal_value || "");
+        setDealServiceInput(mem.deal_service || "");
+
+        const savedInsights = mem.ai_insights;
+        const hasCompleteAnalysis = savedInsights?.schema_version === 2 && savedInsights?.source === "ai";
+        setAiInsights(hasCompleteAnalysis ? savedInsights : null);
+        if (forceInsights || !hasCompleteAnalysis) {
+          fetchAiInsights();
+        }
+      } catch (err) {
+        if (activeContactRef.current === contactId) setError(err.message);
+      } finally {
+        if (activeContactRef.current === contactId) setLoading(false);
+      }
+    },
+    [contactId, fetchAiInsights]
+  );
 
   useEffect(() => {
     setAiInsights(null);
     setInsightsError("");
     setAnalyzingAi(false);
     loadData();
-  }, [contactId]);
+  }, [loadData]);
 
   useEffect(() => {
     if (activeTab === "chat") {
@@ -443,10 +446,8 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
   }, [patient]);
 
   const handleDeleteContact = async () => {
-    const contactName = patient?.nome || patient?.telefone || "este lead";
-    if (!window.confirm(`Tem certeza que deseja excluir permanentemente "${contactName}"? Esta ação removerá o contato, histórico e liberará capacidade no seu limite de leads.`)) {
-      return;
-    }
+    setDeleteError("");
+    setConfirmDelete(false);
     try {
       const res = await apiFetch(`/api/patients/${contactId}`, { method: "DELETE" });
       if (!res.ok) {
@@ -455,7 +456,7 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
       }
       handleBack();
     } catch (err) {
-      alert(err.message);
+      setDeleteError(err.message || "Erro ao excluir contato.");
     }
   };
 
@@ -489,7 +490,12 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
 
   const avatarColor = getAvatarColor(patient.nome || patient.telefone);
   const initials = getInitials(patient.nome, patient.telefone);
-  const currentStageIndex = STAGES.findIndex((s) => s.id === (patient.status_kanban || "Novo"));
+  const normalizedKanban = ["Agendado", "Convertido", "Concluído"].includes(patient.status_kanban)
+    ? "Agendado"
+    : ["Finalizado", "Resolvido"].includes(patient.status_kanban)
+      ? "Finalizado"
+      : patient.status_kanban || "Novo";
+  const currentStageIndex = STAGES.findIndex((s) => s.id === normalizedKanban);
 
   return (
     <div className="flex-1 min-h-screen bg-[var(--bg-base)] flex flex-col animate-fade-in text-[var(--text-primary)] pb-12">
@@ -670,7 +676,7 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
           {/* Pipeline de Estágios Horizontal (HubSpot Stage Chevron) */}
           <div className="flex items-center gap-1 bg-[var(--bg-base)] p-1.5 rounded-2xl border border-[var(--border-subtle)] overflow-x-auto">
             {STAGES.map((stg, idx) => {
-              const isActive = (patient.status_kanban || "Novo") === stg.id;
+              const isActive = normalizedKanban === stg.id;
               const isPast = currentStageIndex > idx;
               return (
                 <button
@@ -1055,6 +1061,9 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
                   </div>
                 </div>
 
+                {/* 4. Memória de Longo Prazo do Cliente */}
+                <ContactMemory memory={getSafeMemory(patient.ai_memory)} />
+
               </div>
             )}
 
@@ -1328,8 +1337,8 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-[var(--text-muted)]">Tempo Médio Resposta</span>
-                  <span className="font-bold text-teal-600 font-mono">~2.4s</span>
+                  <span className="text-[var(--text-muted)]">Respostas Humanas</span>
+                  <span className="font-bold text-teal-600 font-mono">{messages.filter((m) => m.origin === "human").length}</span>
                 </div>
               </div>
             </div>
@@ -1342,6 +1351,7 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
 
               <div className="space-y-2">
                 <button
+                  type="button"
                   onClick={() => navigate(`/painel/chat?patientId=${contactId}`)}
                   className="w-full py-2.5 px-3 rounded-xl bg-[var(--bg-base)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer transition-colors"
                 >
@@ -1353,6 +1363,7 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleOpenNewTab}
                   className="w-full py-2.5 px-3 rounded-xl bg-[var(--bg-base)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer transition-colors"
                 >
@@ -1363,16 +1374,47 @@ export default function ContactHubSpot({ contactId: propContactId, onBack: propO
                   <ChevronRight size={13} className="text-[var(--text-muted)]" />
                 </button>
 
-                <button
-                  onClick={handleDeleteContact}
-                  className="w-full py-2.5 px-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-xs font-semibold text-red-500 flex items-center justify-between cursor-pointer transition-colors mt-2"
-                >
-                  <span className="flex items-center gap-2">
-                    <Trash2 size={13} className="text-red-500" />
-                    Excluir Lead permanentemente
-                  </span>
-                  <ChevronRight size={13} className="text-red-400" />
-                </button>
+                {deleteError && (
+                  <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 p-2 rounded-lg bg-rose-500/10">
+                    {deleteError}
+                  </p>
+                )}
+
+                {!confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="w-full py-2.5 px-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-xs font-semibold text-red-600 dark:text-red-400 flex items-center justify-between cursor-pointer transition-colors mt-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Trash2 size={13} />
+                      Excluir Lead permanentemente
+                    </span>
+                    <ChevronRight size={13} />
+                  </button>
+                ) : (
+                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 space-y-2 mt-2">
+                    <p className="text-[11px] font-medium text-[var(--text-primary)]">
+                      Excluir permanentemente este lead e todo o histórico?
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(false)}
+                        className="flex-1 py-1.5 rounded-lg border border-[var(--border-medium)] text-xs font-semibold"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDeleteContact}
+                        className="flex-1 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold"
+                      >
+                        Excluir
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 

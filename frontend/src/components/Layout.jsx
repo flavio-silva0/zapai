@@ -1,19 +1,20 @@
 import { useContext, useState, useEffect } from "react";
-import { Outlet, NavLink, Link, useLocation } from "react-router-dom";
+import { Outlet, NavLink, Link, useLocation, useNavigate } from "react-router-dom";
 import { AuthContext } from "../context/AuthContext";
 import {
   LayoutDashboard, MessageSquare, LogOut,
-  Smartphone, User, ShieldAlert, ChevronRight,
-  Settings, TrendingUp, Users, Plug, BookOpen,
-  Menu, X, Zap, Sparkles, Bell, Search, KanbanSquare, Bot
+  Smartphone, User, ShieldAlert,
+  Settings, TrendingUp, Plug, BookOpen,
+  Menu, X, Zap, Sparkles, Search, KanbanSquare, Bot, AlertTriangle, ArrowRight
 } from "lucide-react";
 import { apiFetch } from "../api";
 import ThemeToggle from "./ThemeToggle";
 import NotificationBell from "./NotificationBell";
 
 export default function Layout() {
-  const { user, tenant, logout } = useContext(AuthContext);
+  const { user, tenant, logout, subscriptionPaused, pausedBanner } = useContext(AuthContext);
   const location = useLocation();
+  const navigate = useNavigate();
 
   const isSuperAdmin = user?.role === "super_admin";
   const botName  = isSuperAdmin ? "Admin" : (tenant?.bot_name || "Assistente");
@@ -22,11 +23,14 @@ export default function Layout() {
 
   const [whatsappNumero, setWhatsappNumero] = useState(null);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [headerSearch, setHeaderSearch] = useState("");
 
   useEffect(() => {
     apiFetch("/api/stats")
-      .then((r) => r.json())
-      .then((d) => setWhatsappNumero(d.whatsappNumero ?? d.zapaiNumero ?? d.sofiaNumero ?? null))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setWhatsappNumero(d.whatsappNumero ?? d.zapaiNumero ?? null);
+      })
       .catch(() => {});
   }, []);
 
@@ -62,13 +66,20 @@ export default function Layout() {
     }
   ];
 
+  const isConnected = Boolean(tenant?.phone_number_id || tenant?.clinic_phone || whatsappNumero);
   const phoneDisplay = tenant?.clinic_phone
     ? `+${tenant.clinic_phone}`
     : whatsappNumero
     ? `+${whatsappNumero}`
-    : "Conectando...";
+    : tenant?.phone_number_id
+    ? "Número configurado"
+    : "Não conectado";
 
-  const isConnected = !!(tenant?.clinic_phone || whatsappNumero);
+  const handleHeaderSearchSubmit = (e) => {
+    e.preventDefault();
+    const q = headerSearch.trim();
+    navigate(q ? `/painel/chat?q=${encodeURIComponent(q)}` : "/painel/chat");
+  };
 
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
@@ -105,6 +116,8 @@ export default function Layout() {
             </Link>
 
             <button
+              type="button"
+              aria-label="Fechar menu de navegação"
               className="lg:hidden p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-all"
               onClick={() => setIsMobileOpen(false)}
             >
@@ -189,24 +202,28 @@ export default function Layout() {
         <div className="px-3 pb-4 space-y-2 border-t border-[var(--sidebar-border)] pt-4">
           {/* WhatsApp status */}
           {!isSuperAdmin && (
-            <div className={`rounded-xl px-3 py-2.5 flex items-center gap-2.5 transition-colors ${isConnected ? "bg-[var(--clr-success)]/10" : "bg-[var(--bg-surface-hover)]"}`}>
+            <Link
+              to="/painel/canais"
+              className={`rounded-xl px-3 py-2.5 flex items-center gap-2.5 transition-colors hover:opacity-90 ${isConnected ? "bg-[var(--clr-success)]/10" : "bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)]"}`}
+            >
               <div className="relative shrink-0">
                 <Smartphone size={13} className={isConnected ? "text-[var(--clr-success)]" : "text-[var(--text-muted)]"} />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">WhatsApp</p>
-                <p className={`text-[12px] font-mono truncate ${isConnected ? "text-[var(--clr-success)]" : "text-[var(--text-secondary)]"}`}>
+                <p className={`text-[12px] font-mono truncate ${isConnected ? "text-emerald-700 dark:text-emerald-400" : "text-[var(--text-secondary)]"}`}>
                   {phoneDisplay}
                 </p>
               </div>
-              <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold uppercase ${isConnected ? "bg-[var(--clr-success)] text-white" : "bg-[var(--border-medium)] text-[var(--text-muted)]"}`}>
-                {isConnected ? "Ativo" : "Offline"}
+              <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold uppercase ${isConnected ? "bg-[var(--clr-success)] text-white" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
+                {isConnected ? "Ativo" : "Configurar"}
               </span>
-            </div>
+            </Link>
           )}
 
           {/* Logout */}
           <button
+            type="button"
             onClick={logout}
             className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl transition-all hover:bg-[var(--clr-danger)]/10 group mt-1 text-[var(--text-secondary)]"
           >
@@ -220,22 +237,26 @@ export default function Layout() {
       <main className="flex-1 flex flex-col overflow-hidden relative bg-[var(--bg-base)] min-h-0 min-w-0">
 
         {/* Mobile Header */}
-        <div className="lg:hidden flex items-center justify-between px-5 py-3.5 relative z-20 bg-[var(--bg-surface)] border-b border-[var(--sidebar-border)]">
-          <div className="flex items-center gap-2.5">
+        <div className="lg:hidden flex items-center justify-between px-4 py-3 relative z-20 bg-[var(--bg-surface)] border-b border-[var(--sidebar-border)]">
+          <Link to="/painel" className="flex items-center gap-2.5" aria-label="ZapAI Visão Geral">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[var(--clr-primary)] to-[var(--clr-info)] flex items-center justify-center">
               <Zap size={15} className="text-white" strokeWidth={2.5} />
             </div>
             <span className="font-display font-black text-[17px] text-[var(--text-primary)] tracking-tight">
               Zap<span style={{ color: "var(--clr-primary)" }}>AI</span>
             </span>
-          </div>
-          <div className="flex items-center gap-2">
-          <NotificationBell />
-          <button
-            onClick={() => setIsMobileOpen(true)}
-            className="p-2 rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] transition-all">
-            <Menu size={19} />
-          </button>
+          </Link>
+          <div className="flex items-center gap-1.5">
+            <ThemeToggle />
+            <NotificationBell />
+            <button
+              type="button"
+              aria-label="Abrir menu de navegação"
+              onClick={() => setIsMobileOpen(true)}
+              className="p-2 rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] transition-all"
+            >
+              <Menu size={19} />
+            </button>
           </div>
         </div>
 
@@ -250,30 +271,53 @@ export default function Layout() {
           {/* ── Desktop Header ── */}
           <header className="hidden lg:flex items-center justify-between h-16 px-8 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] sticky top-0 z-40">
             <div className="flex items-center gap-4 flex-1">
-              {/* Optional: Add search bar here later */}
-              <div className="relative w-64 max-w-md hidden xl:block">
+              <form onSubmit={handleHeaderSearchSubmit} className="relative w-64 max-w-md hidden xl:block">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" size={16} />
-                <input 
-                  type="text" 
-                  placeholder="Buscar atendimentos..." 
+                <input
+                  type="text"
+                  value={headerSearch}
+                  onChange={(e) => setHeaderSearch(e.target.value)}
+                  placeholder="Buscar atendimentos..."
+                  aria-label="Buscar atendimentos"
                   className="w-full bg-[var(--bg-base)] border border-[var(--border-subtle)] rounded-lg pl-9 pr-4 py-1.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--clr-primary)]/60 transition-colors"
                 />
-              </div>
+              </form>
             </div>
 
             <div className="flex items-center gap-4">
               <ThemeToggle />
               <NotificationBell />
-              
+
               <div className="w-px h-6 bg-[var(--border-medium)] mx-1" />
-              
-              <div className="flex items-center gap-3 cursor-pointer group">
-                <div className="w-8 h-8 rounded-full bg-[var(--clr-primary)]/15 text-[var(--clr-primary)] flex items-center justify-center font-bold text-sm">
-                  {user?.nome?.charAt(0) || "U"}
+
+              <Link
+                to="/painel/perfil"
+                aria-label="Meu Perfil"
+                title={user?.nome || "Meu Perfil"}
+                className="flex items-center gap-3 group"
+              >
+                <div className="w-8 h-8 rounded-full bg-[var(--clr-primary)]/15 text-[var(--clr-primary)] flex items-center justify-center font-bold text-sm group-hover:ring-2 group-hover:ring-[var(--clr-primary)]/40 transition-all">
+                  {user?.nome?.charAt(0)?.toUpperCase() || "U"}
                 </div>
-              </div>
+              </Link>
             </div>
           </header>
+
+          {subscriptionPaused && (
+            <div role="alert" className="px-4 lg:px-8 py-3 bg-amber-500/15 border-b border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
+                <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>{pausedBanner || "Sua assinatura está pausada. Regularize o pagamento para reativar a atendente IA e os recursos operacionais."}</span>
+              </div>
+              <Link
+                to="/painel/configuracoes?section=billing"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs hover:bg-amber-400 transition-colors shrink-0 self-start sm:self-auto"
+              >
+                Regularizar Plano
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+          )}
 
           <div className="flex-1 overflow-auto bg-[var(--bg-base)]">
             <Outlet />

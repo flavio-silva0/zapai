@@ -1,5 +1,5 @@
 "use strict";
-const excluded = new Set(['ai_insights', 'email', 'city', 'deal_value', 'deal_service', 'tags', 'notes', 'notes_list', 'tasks']);
+const excluded = new Set(['ai_insights', 'email', 'city', 'deal_value', 'deal_service', 'tags', 'notes', 'notes_list', 'tasks', 'conversation_facts', 'kanban_stage_override']);
 const labels = { dor_atual: 'Dor atual', interesse: 'Interesse', disponibilidade: 'Disponibilidade', intencao_compra: 'Intenção de compra' };
 function label(key) { return labels[key] || key.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()); }
 function valueText(value) {

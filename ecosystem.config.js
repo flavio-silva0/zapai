@@ -29,14 +29,13 @@ module.exports = {
         NODE_ENV: "production",
       },
 
-      // Logs — por padrão ficam em ~/.pm2/logs/
-      // Para ver: pm2 logs zapai-backend
+      // Logs — por padrão ficam em ~/.pm2/logs/ (use pm2-logrotate em produção)
       out_file: "./logs/zapai-out.log",
       error_file: "./logs/zapai-error.log",
       merge_logs: true,
       log_date_format: "YYYY-MM-DD HH:mm:ss",
 
-      // Graceful shutdown — aguarda o bot fechar o WhatsApp corretamente
+      // Graceful shutdown — aguarda HTTP e filas encerrarem (SIGTERM tratado em src/index.js)
       kill_timeout: 10000,
       listen_timeout: 30000,
     },

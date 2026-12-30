@@ -9,6 +9,9 @@ export default function AuthCallback() {
   const started = useRef(false); const [error, setError] = useState('');
   const [recovery, setRecovery] = useState(false); const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => {
+    document.title = 'Confirmação de Conta — ZapAI';
+  }, []);
+  useEffect(() => {
     if (started.current) return; started.current = true;
     const hash = new URLSearchParams(window.location.hash.slice(1));
     const isRecovery = hash.get('type') === 'recovery';

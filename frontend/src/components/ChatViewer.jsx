@@ -7,7 +7,13 @@ import { useConfig } from "../context/ConfigContext";
 
 const STATUS_OPTIONS = ["Novo", "Em Atendimento", "Agendado", "Finalizado"];
 
-// Estilos por origem da mensagem com contraste ideal e estética WhatsApp/ZapAI
+function normalizeStage(status) {
+  if (["Agendado", "Convertido", "Concluído"].includes(status)) return "Agendado";
+  if (["Finalizado", "Resolvido"].includes(status)) return "Finalizado";
+  if (status === "Em Atendimento") return "Em Atendimento";
+  return "Novo";
+}
+
 const BUBBLE_STYLES = {
   user: "bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700/80 shadow-xs self-start rounded-tl-none",
   bot: "bg-[#dcf8c6] dark:bg-[#005c4b] text-slate-900 dark:text-slate-100 border border-[#c1e8ba] dark:border-transparent shadow-xs self-end rounded-tr-none",
@@ -99,9 +105,9 @@ export default function ChatViewer({
   const [inputText, setInputText] = useState("");
   const [sending, setSending] = useState(false);
   const [loadingMsgs, setLoadingMsgs] = useState(true);
+  const [sendError, setSendError] = useState("");
   const bottomRef = useRef(null);
 
-  // ── Busca mensagens do paciente ──────────────────────────────
   const fetchMessages = useCallback(async () => {
     try {
       const res = await apiFetch(`/api/patients/${patient.id}/messages`);
@@ -119,10 +125,10 @@ export default function ChatViewer({
   useEffect(() => {
     setLoadingMsgs(true);
     setMessages([]);
+    setSendError("");
     fetchMessages();
   }, [patient.id, fetchMessages]);
 
-  // Escuta o evento global disparado pelo App quando chega nova mensagem via SSE
   useEffect(() => {
     const handler = (e) => {
       if (e.detail?.patient_id === patient.id) {
@@ -130,19 +136,15 @@ export default function ChatViewer({
       }
     };
     window.addEventListener("zapai:new_message", handler);
-    window.addEventListener("dentistai:new_message", handler);
     return () => {
       window.removeEventListener("zapai:new_message", handler);
-      window.removeEventListener("dentistai:new_message", handler);
     };
   }, [patient.id, fetchMessages]);
 
-  // Scroll automático para o final quando chegam mensagens novas
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // ── Mudar status do Kanban ────────────────────────────────────
   const handleStatusChange = async (e) => {
     const status_kanban = e.target.value;
     try {
@@ -158,7 +160,6 @@ export default function ChatViewer({
     }
   };
 
-  // ── Toggle IA ────────────────────────────────────────────────
   const handleAiToggle = async () => {
     try {
       const res = await apiFetch(`/api/patients/${patient.id}/ai-status`, {
@@ -173,12 +174,12 @@ export default function ChatViewer({
     }
   };
 
-  // ── Enviar mensagem manual ────────────────────────────────────
   const handleSend = async () => {
     const texto = inputText.trim();
     if (!texto || sending) return;
 
     setSending(true);
+    setSendError("");
     setInputText("");
 
     try {
@@ -194,8 +195,8 @@ export default function ChatViewer({
       await fetchMessages();
     } catch (err) {
       console.error("Erro ao enviar mensagem:", err);
-      setInputText(texto); // Restaura o texto em caso de erro
-      alert(err.message || "Erro ao enviar mensagem no WhatsApp.");
+      setInputText(texto);
+      setSendError(err.message || "Erro ao enviar mensagem no WhatsApp.");
     } finally {
       setSending(false);
     }
@@ -209,18 +210,16 @@ export default function ChatViewer({
   };
 
   const aiAtivo = patient.is_ai_active;
+  const normalizedStatus = normalizeStage(patient.status_kanban);
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-base)]">
-
-      {/* ── Cabeçalho do chat ─────────────────────────────────── */}
-      <div className="flex items-center gap-3 px-5 py-3.5 border-b border-[var(--border-medium)] bg-[var(--bg-surface)] flex-shrink-0">
-        {/* Avatar */}
+      {/* ── Cabeçalho do chat ── */}
+      <div className="flex items-center gap-3 px-4 sm:px-5 py-3.5 border-b border-[var(--border-medium)] bg-[var(--bg-surface)] flex-shrink-0 flex-wrap">
         <div className="w-10 h-10 rounded-full bg-teal-600 text-white font-bold flex items-center justify-center text-sm flex-shrink-0 shadow-xs">
           {(patient.nome || patient.telefone || "C").charAt(0).toUpperCase()}
         </div>
 
-        {/* Info do paciente */}
         <div className="flex-1 min-w-0">
           <h2 className="text-[var(--text-primary)] font-bold text-sm leading-none truncate">
             {patient.nome || "Contato sem nome"}
@@ -230,7 +229,6 @@ export default function ChatViewer({
           </p>
         </div>
 
-        {/* Controles */}
         <div className="flex items-center gap-2 flex-shrink-0">
           <Link
             to={`/painel/crm/contato/${patient.id}`}
@@ -241,27 +239,28 @@ export default function ChatViewer({
             <span className="hidden sm:inline">CRM</span>
           </Link>
 
-          {/* Select de status Kanban */}
           <select
-            value={patient.status_kanban}
+            value={normalizedStatus}
             onChange={handleStatusChange}
-            className="bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs border border-[var(--border-medium)] rounded-lg px-2.5 py-1.5
-                       hover:border-[var(--border-strong)] focus:outline-none focus:border-teal-600 cursor-pointer transition shadow-xs font-medium"
+            aria-label="Etapa do atendimento"
+            className="bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs border border-[var(--border-medium)] rounded-lg px-2.5 py-1.5 hover:border-[var(--border-strong)] focus:outline-none focus:border-teal-600 cursor-pointer transition shadow-xs font-medium"
           >
             {STATUS_OPTIONS.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>
+                {s}
+              </option>
             ))}
           </select>
 
-          {/* Toggle IA */}
           <button
+            type="button"
             onClick={handleAiToggle}
             title={aiAtivo ? "Pausar IA" : "Ativar IA"}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer shadow-xs
-              ${aiAtivo
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer shadow-xs ${
+              aiAtivo
                 ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/80"
                 : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 hover:bg-amber-100/80"
-              }`}
+            }`}
           >
             <span className={`w-2 h-2 rounded-full ${aiAtivo ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
             {aiAtivo ? "IA Ativa" : "IA Pausada"}
@@ -269,7 +268,7 @@ export default function ChatViewer({
         </div>
       </div>
 
-      {/* ── Área de mensagens ─────────────────────────────────── */}
+      {/* ── Área de mensagens ── */}
       <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-3.5 bg-[#f0f2f5] dark:bg-[#0b141a]">
         {loadingMsgs ? (
           <div className="flex items-center justify-center h-full text-[var(--text-muted)] text-sm">
@@ -296,11 +295,7 @@ export default function ChatViewer({
                     </span>
                   </div>
                 )}
-                <MessageBubble
-                  msg={msg}
-                  botName={resolvedBotName}
-                  botEmoji={resolvedBotEmoji}
-                />
+                <MessageBubble msg={msg} botName={resolvedBotName} botEmoji={resolvedBotEmoji} />
               </div>
             );
           })
@@ -308,7 +303,6 @@ export default function ChatViewer({
         <div ref={bottomRef} />
       </div>
 
-      {/* ── Aviso quando IA está pausada ──────────────────────── */}
       {!aiAtivo && (
         <div className="px-5 py-2.5 bg-amber-50 dark:bg-amber-950/40 border-t border-amber-200 dark:border-amber-800/60 flex items-center gap-2">
           <AlertCircle size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
@@ -318,7 +312,16 @@ export default function ChatViewer({
         </div>
       )}
 
-      {/* ── Input de envio manual ─────────────────────────────── */}
+      {sendError && (
+        <div role="alert" className="px-5 py-2 bg-rose-500/10 border-t border-rose-500/25 flex items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300">
+          <span>{sendError}</span>
+          <button type="button" onClick={() => setSendError("")} className="font-bold underline shrink-0">
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {/* ── Input de envio manual ── */}
       <div className="px-4 py-3.5 border-t border-[var(--border-medium)] bg-[var(--bg-surface)] flex gap-2 flex-shrink-0">
         <textarea
           value={inputText}
@@ -326,9 +329,7 @@ export default function ChatViewer({
           onKeyDown={handleKeyDown}
           placeholder={aiAtivo ? "Digite para enviar como recepção humana..." : "Digite sua resposta..."}
           rows={1}
-          className="flex-1 bg-[var(--bg-base)] text-[var(--text-primary)] text-sm border border-[var(--border-medium)] rounded-xl
-                     px-4 py-2.5 resize-none focus:outline-none focus:border-teal-600
-                     placeholder:text-[var(--text-muted)] transition max-h-28"
+          className="flex-1 bg-[var(--bg-base)] text-[var(--text-primary)] text-sm border border-[var(--border-medium)] rounded-xl px-4 py-2.5 resize-none focus:outline-none focus:border-teal-600 placeholder:text-[var(--text-muted)] transition max-h-28"
           style={{ height: "auto" }}
           onInput={(e) => {
             e.target.style.height = "auto";
@@ -336,16 +337,14 @@ export default function ChatViewer({
           }}
         />
         <button
+          type="button"
           onClick={handleSend}
           disabled={!inputText.trim() || sending}
-          className="px-5 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 dark:disabled:bg-slate-800
-                     disabled:text-slate-400 text-white rounded-xl font-semibold text-sm
-                     transition-all flex-shrink-0 self-end shadow-xs cursor-pointer disabled:cursor-not-allowed"
+          className="px-5 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-xl font-semibold text-sm transition-all flex-shrink-0 self-end shadow-xs cursor-pointer disabled:cursor-not-allowed"
         >
           {sending ? "..." : "Enviar"}
         </button>
       </div>
-
     </div>
   );
 }

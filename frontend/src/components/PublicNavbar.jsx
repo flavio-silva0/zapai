@@ -201,7 +201,7 @@ export default function PublicNavbar() {
         </Link>
 
         {/* Desktop Nav */}
-        <nav className="hidden md:flex items-center gap-1.5" aria-label="Navegação Principal">
+        <nav className="hidden lg:flex items-center gap-1.5" aria-label="Navegação Principal">
           {NAV_ITEMS.map((item) => {
             const active = isItemActive(item);
             return (
@@ -210,7 +210,7 @@ export default function PublicNavbar() {
                 to={item.href}
                 onClick={(e) => handleNavClick(e, item)}
                 aria-current={active ? "page" : undefined}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
                   useDarkTheme
                     ? active
                       ? "text-teal-400 font-semibold bg-slate-800/80 border border-slate-700/60"
@@ -227,9 +227,9 @@ export default function PublicNavbar() {
         </nav>
 
         {/* Desktop CTAs */}
-        <div className="hidden md:flex items-center gap-4">
+        <div className="hidden lg:flex items-center gap-4 shrink-0">
           <PublicLoginLink
-            className={`text-sm font-semibold transition-colors px-2 py-1 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
+            className={`text-sm font-semibold whitespace-nowrap transition-colors px-2 py-1 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
               useDarkTheme
                 ? "text-slate-300 hover:text-white"
                 : "text-[#555] hover:text-[#1a1a1a]"
@@ -240,7 +240,7 @@ export default function PublicNavbar() {
 
           <Link
             to="/cadastro"
-            className="px-5 py-2.5 rounded-full text-sm font-medium transition-all shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 bg-teal-600 text-white hover:bg-teal-700"
+            className="px-5 py-2.5 rounded-full text-sm font-medium whitespace-nowrap transition-all shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 bg-teal-600 text-white hover:bg-teal-700"
           >
             Criar minha conta grátis
           </Link>
@@ -249,7 +249,7 @@ export default function PublicNavbar() {
         {/* Mobile Hamburger */}
         <button
           onClick={() => setMobileOpen(!mobileOpen)}
-          className={`md:hidden p-2.5 rounded-lg transition ${
+          className={`lg:hidden p-2.5 rounded-lg transition ${
             useDarkTheme
               ? "text-slate-200 hover:bg-slate-800/60"
               : "text-[#1a1a1a] hover:bg-[#f0eeeb]"
@@ -268,7 +268,7 @@ export default function PublicNavbar() {
           id="mobile-nav-menu"
           role="dialog"
           aria-label="Menu de navegação mobile"
-          className="md:hidden bg-white border-b border-[#e8e5e0] shadow-xl animate-fade-up"
+          className="lg:hidden bg-white border-b border-[#e8e5e0] shadow-xl animate-fade-up"
         >
           <div className="px-5 py-6 flex flex-col gap-2">
             {NAV_ITEMS.map((item) => {

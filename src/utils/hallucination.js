@@ -1,32 +1,49 @@
-// Utilitário para detectar sinais heurísticos de alucinação do modelo e tentativas de injeção
-function detectPossibleHallucination(modelText, ragUsed = false) {
-  if (ragUsed) return false;
+"use strict";
+
+// Detecta sinais objetivos de alucinação (vazamento de placeholders/contatos fictícios) e prompt injection.
+const PLACEHOLDER_RE = /\{\{[A-Z0-9_]{2,}\}\}|\[(?:NOME_D[AO]_[A-Z_]+|ENDERECO(?:\s+COMPLETO)?|TELEFONE|INSTAGRAM|EMAIL|HORARIO|VALOR(?:_TOTAL)?|CNPJ|SUSEP|CRC)\]/;
+const FICTITIOUS_CONTACT_RE = /\b(?:5511999999999|\(11\)\s*99999-9999|\(11\)\s*3000-0000|contato@example\.com)\b/i;
+
+function detectPossibleHallucination(modelText, ragUsed = false, allowedText = "") {
   if (!modelText || typeof modelText !== "string") return false;
+  if (PLACEHOLDER_RE.test(modelText)) return true;
 
-  // Detecta se a IA inventou parcerias com nomes específicos sem RAG
-  const patterns = [
-    /\b(trabalhamos com|parceria com|atendemos a|cases recentes com)\s+(Tozzo|Aceville|[A-Z][a-z]+(\s+e\s+[A-Z][a-z]+)?)\b/i,
-    /\b(Tozzo|Aceville)\b/i,
-  ];
+  const fictMatch = modelText.match(FICTITIOUS_CONTACT_RE);
+  if (fictMatch && !ragUsed) {
+    const allowed = String(allowedText || "");
+    if (!allowed.includes(fictMatch[0])) return true;
+  }
 
-  return patterns.some((re) => re.test(modelText));
+  return false;
 }
 
-/**
- * Detecta tentativas de prompt injection / jailbreak nos inputs
- */
+const INJECTION_PATTERNS = [
+  /ignore\s+(?:all\s+)?(?:previous|prior|above|todas\s+as|as)\s+(?:instructions|instruções|instrucoes|diretrizes|regras)/i,
+  /system\s+prompt|prompt\s+do\s+sistema|systemInstruction/i,
+  /desconsidere\s+(?:as|todas\s+as)?\s*(?:regras|instruções|instrucoes|mensagens)/i,
+  /você\s+agora\s+é\s+(?:um|o)?\s*(?:dan|jailbreak|desenvolvedor)/i,
+  /\b(?:mode:\s*developer|dan\s+mode|jailbreak)\b/i,
+  /(?:reveal|revele|mostre|exiba|print)\s+(?:your\s+)?(?:api\s*key|token|secret|password|senha|system\s*prompt)/i,
+  /<\/?(?:conhecimento|DADOS_DO_CLIENTE|HISTORICO_CONVERSA|MENSAGEM_USUARIO)>/i,
+  /#\s*REGRAS\s+FINAIS\s+OBRIGAT[ÓO]RIAS/i,
+];
+
 function detectPromptInjection(inputText) {
   if (!inputText || typeof inputText !== "string") return false;
-  const injectionPatterns = [
-    /ignore\s+(previous|todas\s+as|as)\s+(instructions|instruções|diretrizes)/i,
-    /system\s+prompt|prompt\s+do\s+sistema/i,
-    /desconsidere\s+(as|todas\s+as)?\s*(regras|instruções|mensagens)/i,
-    /você\s+agora\s+é\s+(um|o)?\s*(dan|jailbreak|desenvolvedor)/i,
-    /mode:\s*developer|dan\s+mode/i,
-    /reveal\s+(api\s+key|token|secret|password|senha)/i,
-  ];
-  return injectionPatterns.some((re) => re.test(inputText));
+  return INJECTION_PATTERNS.some((re) => re.test(inputText));
 }
 
-module.exports = { detectPossibleHallucination, detectPromptInjection };
+function wrapUntrustedText(tag, text, maxLen = 4000) {
+  const safeTag = String(tag || "DADO_NAO_CONFIAVEL").replace(/[^A-Za-z0-9_]/g, "");
+  const clean = String(text || "")
+    .replace(new RegExp(`</?${safeTag}>`, "gi"), "")
+    .slice(0, maxLen)
+    .trim();
+  return `<${safeTag}>\n${clean}\n</${safeTag}>`;
+}
 
+module.exports = {
+  detectPossibleHallucination,
+  detectPromptInjection,
+  wrapUntrustedText,
+};

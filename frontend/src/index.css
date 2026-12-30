@@ -185,6 +185,11 @@ h1, h2, h3, h4, h5, h6 {
     color: var(--clr-danger);
     border: 1px solid rgba(239, 68, 68, 0.25);
   }
+  .badge-neutral {
+    background-color: var(--bg-surface-active);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-medium);
+  }
 
   .input-premium {
     background-color: var(--bg-surface);
@@ -268,7 +273,10 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 /* Landing Typography */
-.landing h1, .landing h2, .landing h3, .landing h4 {
+:where(.landing) h1,
+:where(.landing) h2,
+:where(.landing) h3,
+:where(.landing) h4 {
   color: inherit;
   letter-spacing: -0.03em;
   font-weight: 700;
@@ -432,22 +440,31 @@ h1, h2, h3, h4, h5, h6 {
 }
 .landing .wapp-float {
   position: fixed;
-  bottom: 2rem;
-  right: 2rem;
-  width: 56px;
-  height: 56px;
+  bottom: 1rem;
+  right: 1rem;
+  width: 48px;
+  height: 48px;
   background-color: var(--wapp-green);
   color: white;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 28px;
-  box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+  font-size: 24px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
   z-index: 1000;
   cursor: pointer;
   transition: transform 0.3s ease;
   animation: wappPulse 2s infinite;
+}
+@media (min-width: 640px) {
+  .landing .wapp-float {
+    bottom: 2rem;
+    right: 2rem;
+    width: 56px;
+    height: 56px;
+    font-size: 28px;
+  }
 }
 .landing .wapp-float:hover {
   transform: scale(1.1);

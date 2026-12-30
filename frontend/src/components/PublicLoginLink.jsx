@@ -1,5 +1,3 @@
-import React from "react";
-
 /**
  * PublicLoginLink
  * Padroniza todos os links de "Entrar" da área pública para abrir `/login` em nova aba nativamente.

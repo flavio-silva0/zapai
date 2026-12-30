@@ -4,7 +4,7 @@
  *
  * - Extrai o token do header Authorization: Bearer <token>
  * - Verifica assinatura com JWT_SECRET
- * - Injeta req.user = { userId, tenantId, role, email } em todos os handlers
+ * - Injeta req.user = { userId, tenantId, role, email, tenantStatus } em todos os handlers
  * - Se role === 'super_admin': tenantId pode ser null (acesso global)
  */
 
@@ -17,16 +17,9 @@ const JWT_SECRET = process.env.JWT_SECRET;
 
 if (!JWT_SECRET) {
   console.error("❌ ERRO CRÍTICO: JWT_SECRET não está definido no ambiente.");
-  // Não lançamos Error para não crashear o import, mas sim no middleware, ou exportamos config.
-  // Como é inicialização, é melhor avisar fortemente, ou forçar falha:
-  // process.exit(1); 
-  // No caso, se chamarem jwt.verify sem secret vai dar erro. Vamos lançar um erro explícito.
   throw new Error("FATAL: JWT_SECRET must be defined in environment variables.");
 }
 
-/**
- * Middleware principal — rejeita requests sem token válido.
- */
 function credentialVersion(hash) {
   return crypto.createHmac("sha256", JWT_SECRET).update(hash || "").digest("hex");
 }
@@ -41,18 +34,33 @@ async function validateSession(token) {
     throw new Error("revoked session");
   }
   if (!["owner", "agent", "viewer", "super_admin"].includes(user.role)) throw new Error("invalid role");
+
+  let tenantStatus = "ativo";
   if (user.role !== "super_admin") {
     if (!user.tenant_id) throw new Error("missing tenant");
     const { data: tenant, error: tenantError } = await database().from("tenants")
       .select("id, status, trial_ends_at").eq("id", user.tenant_id).maybeSingle();
     if (tenantError) throw Object.assign(new Error("tenant database unavailable"), { statusCode: 503 });
-    if (!tenant || ["pausado", "cancelado"].includes(tenant.status)) throw new Error("inactive tenant");
+    if (!tenant || tenant.status === "cancelado") throw new Error("inactive tenant");
+    tenantStatus = tenant.status;
   }
   // A membership change invalidates the old session instead of silently moving its scope.
   if (String(payload.tenantId ?? "") !== String(user.tenant_id ?? "")) throw new Error("changed tenant");
-  return { userId: user.id, tenantId: user.tenant_id ?? null, role: user.role, email: user.email, exp: payload.exp };
+  return { userId: user.id, tenantId: user.tenant_id ?? null, role: user.role, email: user.email, exp: payload.exp, tenantStatus };
 }
 
+function isAllowedWhilePaused(req) {
+  const path = String(req.originalUrl || req.url || "").split("?")[0];
+  if (req.method === "GET" && path === "/api/auth/me") return true;
+  if (req.method === "PUT" && path === "/api/auth/profile") return true;
+  if (path === "/api/notifications" || path.startsWith("/api/notifications/")) return true;
+  if (path === "/api/billing" || path.startsWith("/api/billing/")) return true;
+  return false;
+}
+
+/**
+ * Middleware principal — rejeita requests sem token válido.
+ */
 async function requireAuth(req, res, next) {
   const header = req.headers.authorization ?? "";
   const token  = header.startsWith("Bearer ") ? header.slice(7) : null;
@@ -63,6 +71,12 @@ async function requireAuth(req, res, next) {
 
   try {
     req.user = await validateSession(token);
+    if (req.user.role !== "super_admin" && req.user.tenantStatus === "pausado" && !isAllowedWhilePaused(req)) {
+      return res.status(402).json({
+        error: "Assinatura pausada. Regularize seu plano em Configurações > Fatura & Plano.",
+        code: "SUBSCRIPTION_PAUSED",
+      });
+    }
     next();
   } catch (error) {
     if (error.statusCode === 503) return res.status(503).json({ error: "Autenticação temporariamente indisponível." });
@@ -115,4 +129,3 @@ function criarToken(payload, expiresIn = "8h") {
 }
 
 module.exports = { requireAuth, requireSuperAdmin, requireRole, forbidViewer, criarToken, credentialVersion, validateSession };
-

@@ -21,6 +21,7 @@ jobs:
       - run: npm ci --prefix frontend
         env:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: node -e "const fs=require('fs'),p=require('path'),cp=require('child_process');function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())walk(f);else if(f.endsWith('.js')||f.endsWith('.cjs')){const r=cp.spawnSync(process.execPath,['--check',f],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1);}}}walk('src');walk('tests');walk('scripts');"
       - run: npm test
       - run: npm run lint --prefix frontend
       - run: npm run build --prefix frontend

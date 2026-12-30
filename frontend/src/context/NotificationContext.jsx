@@ -38,15 +38,18 @@ function ScopedNotifications({ scope, children }) {
       pending = true;
       try {
         const response = await apiFetch('/api/notifications');
-        const data = await response.json();
-        if (!response.ok || !Array.isArray(data.notifications)) throw new Error(data.error || 'Não foi possível atualizar as notificações.');
+        const contentType = response.headers.get('content-type') || '';
+        const data = contentType.includes('application/json') ? await response.json() : null;
+        if (!response.ok || !Array.isArray(data?.notifications)) {
+          throw new Error(data?.error || 'Não foi possível atualizar as notificações.');
+        }
         if (!active) return;
         setItems(data.notifications);
         setError("");
         setFailureAt(null);
       } catch (err) {
         if (!active) return;
-        setError(err.message);
+        setError(err.message || 'Não foi possível atualizar as notificações.');
         setFailureAt(previous => previous || new Date().toISOString());
       } finally {
         pending = false;

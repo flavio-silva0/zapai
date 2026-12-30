@@ -1,12 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   CheckCircle2, AlertCircle, Plus, RefreshCw, Settings, Zap,
-  MessageSquare, ShieldCheck, Key, Copy, Check, Wifi
+  MessageSquare, ShieldCheck, Key, Copy, Check, Wifi, HelpCircle, ExternalLink
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { apiFetch, getStoredAuthToken } from "../api";
+import { apiFetch, getStoredAuthToken, resolveApiAbsoluteUrl } from "../api";
 
-// Official Brand SVG Icons
 function WhatsAppIcon({ className = "w-6 h-6" }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -25,27 +24,9 @@ function WhatsAppIcon({ className = "w-6 h-6" }) {
 function WebhookIcon({ className = "w-6 h-6" }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path
-        d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"
-        stroke="#818CF8"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06"
-        stroke="#818CF8"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"
-        stroke="#818CF8"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2" stroke="#818CF8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06" stroke="#818CF8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" stroke="#818CF8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
       <circle cx="2.5" cy="16.5" r="1.5" fill="#C7D2FE" />
       <circle cx="15.2" cy="5.8" r="1.5" fill="#C7D2FE" />
       <circle cx="18" cy="17" r="1.5" fill="#C7D2FE" />
@@ -57,15 +38,15 @@ function GoogleCalendarIcon({ className = "w-6 h-6" }) {
   return (
     <svg className={className} viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
       <g transform="translate(3.75 3.75)">
-        <path fill="#FFFFFF" d="M148.882 43.618l-47.368-5.263-57.895 5.263L38.355 96.25l5.263 52.632 52.632 6.579 52.632-6.579 5.263-53.947-4.263-51.317z"/>
-        <path fill="#1A73E8" d="M65.211 125.276c-3.934-2.658-6.658-6.539-8.145-11.671l9.132-3.763c.829 3.158 2.276 5.605 4.342 7.342 2.053 1.737 4.553 2.592 7.474 2.592 2.987 0 5.553-.908 7.697-2.724s3.224-4.132 3.224-6.934c0-2.868-1.132-5.211-3.395-7.026s-5.105-2.724-8.5-2.724h-5.276v-9.039H76.5c2.921 0 5.382-.789 7.382-2.368 2-1.579 3-3.737 3-6.487 0-2.447-.895-4.395-2.684-5.855s-4.053-2.197-6.803-2.197c-2.684 0-4.816.711-6.395 2.145s-2.724 3.197-3.447 5.276l-9.039-3.763c1.197-3.395 3.395-6.395 6.618-8.987 3.224-2.592 7.342-3.895 12.342-3.895 3.697 0 7.026.711 9.974 2.145 2.947 1.434 5.263 3.421 6.934 5.947 1.671 2.539 2.5 5.382 2.5 8.539 0 3.224-.776 5.947-2.329 8.184-1.553 2.237-3.461 3.947-5.724 5.145v.539c2.987 1.25 5.421 3.158 7.342 5.724 1.908 2.566 2.868 5.632 2.868 9.211s-.908 6.776-2.724 9.579c-1.816 2.803-4.329 5.013-7.513 6.618-3.197 1.605-6.789 2.421-10.776 2.421-7.053 0-11.316-1.329-15.25-3.987z"/>
-        <path fill="#1A73E8" d="M121.25 79.961l-9.974 7.25-5.013-7.605 17.987-12.974h6.895v61.197h-9.895V79.961z"/>
-        <path fill="#EA4335" d="M148.882 196.25l47.368-47.368-23.684-10.526-23.684 10.526-10.526 23.684 10.526 23.684z"/>
-        <path fill="#34A853" d="M33.092 172.566l10.526 23.684h105.263v-47.368H43.618l-10.526 23.684z"/>
-        <path fill="#4285F4" d="M12.039-3.75C3.316-3.75-3.75 3.316-3.75 12.039v136.842l23.684 10.526 23.684-10.526V43.618h105.263l10.526-23.684L148.882-3.75H12.039z"/>
-        <path fill="#188038" d="M-3.75 148.882v31.579c0 8.724 7.066 15.789 15.789 15.789h31.579v-47.368H-3.75z"/>
-        <path fill="#FBBC04" d="M148.882 43.618v105.263h47.368V43.618l-23.684-10.526-23.684 10.526z"/>
-        <path fill="#1967D2" d="M196.25 43.618V12.039c0-8.724-7.066-15.789-15.789-15.789h-31.579v47.368H196.25z"/>
+        <path fill="#FFFFFF" d="M148.882 43.618l-47.368-5.263-57.895 5.263L38.355 96.25l5.263 52.632 52.632 6.579 52.632-6.579 5.263-53.947-4.263-51.317z" />
+        <path fill="#1A73E8" d="M65.211 125.276c-3.934-2.658-6.658-6.539-8.145-11.671l9.132-3.763c.829 3.158 2.276 5.605 4.342 7.342 2.053 1.737 4.553 2.592 7.474 2.592 2.987 0 5.553-.908 7.697-2.724s3.224-4.132 3.224-6.934c0-2.868-1.132-5.211-3.395-7.026s-5.105-2.724-8.5-2.724h-5.276v-9.039H76.5c2.921 0 5.382-.789 7.382-2.368 2-1.579 3-3.737 3-6.487 0-2.447-.895-4.395-2.684-5.855s-4.053-2.197-6.803-2.197c-2.684 0-4.816.711-6.395 2.145s-2.724 3.197-3.447 5.276l-9.039-3.763c1.197-3.395 3.395-6.395 6.618-8.987 3.224-2.592 7.342-3.895 12.342-3.895 3.697 0 7.026.711 9.974 2.145 2.947 1.434 5.263 3.421 6.934 5.947 1.671 2.539 2.5 5.382 2.5 8.539 0 3.224-.776 5.947-2.329 8.184-1.553 2.237-3.461 3.947-5.724 5.145v.539c2.987 1.25 5.421 3.158 7.342 5.724 1.908 2.566 2.868 5.632 2.868 9.211s-.908 6.776-2.724 9.579c-1.816 2.803-4.329 5.013-7.513 6.618-3.197 1.605-6.789 2.421-10.776 2.421-7.053 0-11.316-1.329-15.25-3.987z" />
+        <path fill="#1A73E8" d="M121.25 79.961l-9.974 7.25-5.013-7.605 17.987-12.974h6.895v61.197h-9.895V79.961z" />
+        <path fill="#EA4335" d="M148.882 196.25l47.368-47.368-23.684-10.526-23.684 10.526-10.526 23.684 10.526 23.684z" />
+        <path fill="#34A853" d="M33.092 172.566l10.526 23.684h105.263v-47.368H43.618l-10.526 23.684z" />
+        <path fill="#4285F4" d="M12.039-3.75C3.316-3.75-3.75 3.316-3.75 12.039v136.842l23.684 10.526 23.684-10.526V43.618h105.263l10.526-23.684L148.882-3.75H12.039z" />
+        <path fill="#188038" d="M-3.75 148.882v31.579c0 8.724 7.066 15.789 15.789 15.789h31.579v-47.368H-3.75z" />
+        <path fill="#FBBC04" d="M148.882 43.618v105.263h47.368V43.618l-23.684-10.526-23.684 10.526z" />
+        <path fill="#1967D2" d="M196.25 43.618V12.039c0-8.724-7.066-15.789-15.789-15.789h-31.579v47.368H196.25z" />
       </g>
     </svg>
   );
@@ -122,24 +103,25 @@ function WidgetIcon({ className = "w-6 h-6" }) {
 }
 
 function StatusDot({ connected }) {
-  return (
-    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${connected ? "bg-emerald-400 animate-pulse" : "bg-amber-500"}`} />
-  );
+  return <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${connected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />;
 }
 
 function IntegrationCard({ name, description, icon: Icon, iconBg, connected, badge, comingSoon, onClick }) {
   return (
     <div
       onClick={!comingSoon ? onClick : undefined}
-      className={`bg-[var(--bg-surface)] border border-[var(--border-medium)] rounded-2xl p-5 flex flex-col gap-4 transition-all hover:bg-[var(--bg-surface-hover)] ${comingSoon ? "opacity-75" : "cursor-pointer"}`}
+      className={`bg-[var(--bg-surface)] border border-[var(--border-medium)] rounded-2xl p-5 flex flex-col gap-4 transition-all hover:bg-[var(--bg-surface-hover)] ${
+        comingSoon ? "opacity-75" : "cursor-pointer"
+      }`}
       style={{
         borderColor: connected ? "rgba(6,214,160,0.25)" : "var(--border-medium)",
-        background: connected ? "rgba(6,214,160,0.03)" : "var(--bg-surface)"
       }}
     >
       <div className="flex items-start justify-between">
-        <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-sm"
-          style={{ background: iconBg || "rgba(124,58,237,0.15)", border: "1px solid rgba(255,255,255,0.08)" }}>
+        <div
+          className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-sm border border-[var(--border-subtle)]"
+          style={{ background: iconBg || "rgba(124,58,237,0.15)" }}
+        >
           <Icon className="w-6 h-6" />
         </div>
         <div className="flex items-center gap-2">
@@ -155,14 +137,25 @@ function IntegrationCard({ name, description, icon: Icon, iconBg, connected, bad
       </div>
 
       <div className="flex items-center justify-between mt-auto">
-        <span className={`badge text-[10px] ${connected ? "badge-success" : ""}`}
-          style={!connected ? { background: "rgba(255,255,255,0.05)", color: "var(--text-muted)", border: "1px solid var(--border-subtle)" } : {}}>
+        <span className={`badge text-[10px] ${connected ? "badge-success" : "badge-neutral"}`}>
           {connected ? "Conectado" : comingSoon ? "Indisponível" : "Desconectado"}
         </span>
         {!comingSoon && (
-          <button className="text-[11px] font-semibold flex items-center gap-1 transition-colors hover:opacity-80"
-            style={{ color: connected ? "#06d6a0" : "#a78bfa" }}>
-            {connected ? <><Settings size={11} />Gerenciar</> : <><Plus size={11} />Conectar</>}
+          <button
+            type="button"
+            className="text-[11px] font-semibold flex items-center gap-1 transition-colors hover:opacity-80 text-violet-600 dark:text-violet-400"
+          >
+            {connected ? (
+              <>
+                <Settings size={11} />
+                Gerenciar
+              </>
+            ) : (
+              <>
+                <Plus size={11} />
+                Conectar
+              </>
+            )}
           </button>
         )}
       </div>
@@ -227,12 +220,14 @@ const INTEGRATIONS = [
   },
 ];
 
+const SUPPORT_WA_URL = `https://wa.me/5511962566086?text=${encodeURIComponent("Olá! Preciso de ajuda gratuita para ativar meu WhatsApp Oficial na ZapAI.")}`;
+
 export default function Channels() {
   const { user, tenant, login } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState("");
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
-  // Self-service WhatsApp Cloud API Config State
   const [showConfigForm, setShowConfigForm] = useState(false);
   const [waConfig, setWaConfig] = useState({
     clinic_phone: tenant?.clinic_phone || "",
@@ -240,7 +235,7 @@ export default function Channels() {
     wa_access_token: "",
     has_token: false,
     token_preview: null,
-    webhook_url: `${window.location.origin}/webhook/whatsapp`,
+    webhook_url: resolveApiAbsoluteUrl("/webhook/whatsapp"),
     verify_token: "",
   });
   const [savingWa, setSavingWa] = useState(false);
@@ -260,21 +255,18 @@ export default function Channels() {
           phone_number_id: data.phone_number_id || "",
           has_token: Boolean(data.has_token || data.has_access_token),
           token_preview: data.token_preview || null,
-          webhook_url: data.webhook_url || `${window.location.origin}/webhook/whatsapp`,
+          webhook_url: data.webhook_url || resolveApiAbsoluteUrl("/webhook/whatsapp"),
           verify_token: data.verify_token || "",
         }));
       }
-    } catch (_) {}
+    } catch {}
   }, []);
 
   useEffect(() => {
     loadWhatsAppConfig();
   }, [loadWhatsAppConfig]);
 
-  const isConnected = Boolean(
-    (waConfig.phone_number_id || tenant?.phone_number_id) &&
-    (waConfig.has_token || tenant?.wa_access_token)
-  );
+  const isConnected = Boolean((waConfig.phone_number_id || tenant?.phone_number_id) && (waConfig.has_token || tenant?.wa_access_token));
 
   const formatPhone = (phone) => {
     if (!phone) return "";
@@ -288,9 +280,12 @@ export default function Channels() {
     return phone.startsWith("+") ? phone : `+${phone}`;
   };
 
-  const displayPhone = (waConfig.clinic_phone || tenant?.clinic_phone)
-    ? formatPhone(waConfig.clinic_phone || tenant?.clinic_phone)
-    : ((waConfig.phone_number_id || tenant?.phone_number_id) ? `Phone ID: ${waConfig.phone_number_id || tenant.phone_number_id}` : "Nenhum número cadastrado");
+  const displayPhone =
+    waConfig.clinic_phone || tenant?.clinic_phone
+      ? formatPhone(waConfig.clinic_phone || tenant?.clinic_phone)
+      : waConfig.phone_number_id || tenant?.phone_number_id
+        ? `Phone ID: ${waConfig.phone_number_id || tenant.phone_number_id}`
+        : "Nenhum número cadastrado";
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -372,20 +367,22 @@ export default function Channels() {
   };
 
   const handleDisconnectWhatsApp = async () => {
-    if (!window.confirm("Deseja realmente desconectar o WhatsApp oficial desta conta? As mensagens deixarão de ser processadas via Meta Cloud API.")) return;
+    setConfirmDisconnect(false);
     setSavingWa(true);
     try {
       const res = await apiFetch("/api/tenant/whatsapp", {
         method: "PUT",
-        body: JSON.stringify({ phone_number_id: "", wa_access_token: "" }),
+        body: JSON.stringify({ clinic_phone: "", phone_number_id: "", wa_access_token: "" }),
       });
       if (!res.ok) throw new Error("Erro ao desconectar WhatsApp.");
       setWaConfig((prev) => ({
         ...prev,
+        clinic_phone: "",
         phone_number_id: "",
         has_token: false,
         token_preview: null,
       }));
+      await handleRefresh();
       setWaMessage({ type: "success", text: "WhatsApp desconectado com sucesso." });
       setTimeout(() => setWaMessage({ type: "", text: "" }), 4000);
     } catch (err) {
@@ -397,12 +394,11 @@ export default function Channels() {
 
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-6xl">
-
       {/* ── Header ── */}
       <header>
         <div className="flex items-center gap-2 mb-2">
-          <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: "#00d4ff" }} />
-          <span className="text-[11px] font-bold uppercase tracking-widest" style={{ color: "#00d4ff" }}>
+          <span className="w-2 h-2 rounded-full animate-pulse bg-cyan-600 dark:bg-cyan-400" />
+          <span className="text-[11px] font-bold uppercase tracking-widest text-cyan-700 dark:text-cyan-400">
             Canais de Atendimento
           </span>
         </div>
@@ -415,29 +411,28 @@ export default function Channels() {
       </header>
 
       {/* ── WhatsApp Hero Card ── */}
-      <div className="rounded-2xl p-6 relative overflow-hidden"
+      <div
+        className="rounded-2xl p-6 relative overflow-hidden bg-[var(--bg-surface)]"
         style={{
-          background: isConnected
-            ? "linear-gradient(135deg, rgba(37,211,102,0.1) 0%, rgba(0,212,255,0.06) 100%)"
-            : "linear-gradient(135deg, rgba(245,158,11,0.08) 0%, rgba(100,116,139,0.06) 100%)",
-          border: isConnected ? "1px solid rgba(37,211,102,0.25)" : "1px solid rgba(245,158,11,0.25)"
-        }}>
-        {/* Background pattern */}
-        <div className="absolute inset-0 bg-dots opacity-30 pointer-events-none" />
-        <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full blur-3xl pointer-events-none"
-          style={{ background: isConnected ? "rgba(37,211,102,0.08)" : "rgba(245,158,11,0.08)" }} />
-
+          backgroundImage: isConnected
+            ? "linear-gradient(135deg, rgba(37,211,102,0.08) 0%, rgba(0,212,255,0.05) 100%)"
+            : "linear-gradient(135deg, rgba(245,158,11,0.07) 0%, rgba(100,116,139,0.04) 100%)",
+          border: isConnected ? "1px solid rgba(37,211,102,0.28)" : "1px solid rgba(245,158,11,0.28)",
+        }}
+      >
         <div className="relative flex flex-col lg:flex-row lg:items-center gap-6">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl flex items-center justify-center shrink-0 shadow-lg"
+            <div
+              className="w-16 h-16 rounded-2xl flex items-center justify-center shrink-0 shadow-sm"
               style={{
                 background: isConnected ? "rgba(37,211,102,0.15)" : "rgba(245,158,11,0.15)",
-                border: isConnected ? "1px solid rgba(37,211,102,0.3)" : "1px solid rgba(245,158,11,0.3)"
-              }}>
+                border: isConnected ? "1px solid rgba(37,211,102,0.3)" : "1px solid rgba(245,158,11,0.3)",
+              }}
+            >
               <WhatsAppIcon className="w-10 h-10" />
             </div>
             <div>
-              <div className="flex items-center gap-2 mb-1">
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
                 <h2 className="text-[var(--text-primary)] font-black text-xl font-display">WhatsApp Business Cloud</h2>
                 <span className={`badge text-[10px] ${isConnected ? "badge-success" : "badge-warning"}`}>
                   {isConnected ? "Oficial Ativo" : "Pendente"}
@@ -446,7 +441,7 @@ export default function Channels() {
               <p className="text-sm text-[var(--text-secondary)]">
                 {isConnected
                   ? "Canal de atendimento conectado via API oficial do WhatsApp (Meta Cloud API)"
-                  : "Configure suas credenciais da Meta Cloud API abaixo para ativar seu atendimento automático"}
+                  : "Configure suas credenciais da Meta Cloud API abaixo ou solicite ativação assistida gratuita"}
               </p>
             </div>
           </div>
@@ -456,17 +451,17 @@ export default function Channels() {
               <div className="flex items-center gap-2">
                 {isConnected ? (
                   <>
-                    <CheckCircle2 size={14} className="text-emerald-400" />
+                    <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
                     <span className="text-[13px] font-semibold text-[var(--text-primary)]">Conta Conectada</span>
                   </>
                 ) : (
                   <>
-                    <AlertCircle size={14} className="text-amber-400" />
-                    <span className="text-[13px] font-semibold text-amber-400">Aguardando Credenciais</span>
+                    <AlertCircle size={14} className="text-amber-600 dark:text-amber-400" />
+                    <span className="text-[13px] font-semibold text-amber-700 dark:text-amber-400">Aguardando Credenciais</span>
                   </>
                 )}
               </div>
-              <p className="text-[13px] font-mono pl-5 font-semibold" style={{ color: isConnected ? "#6ee7b7" : "var(--text-muted)" }}>
+              <p className={`text-[13px] font-mono pl-5 font-semibold ${isConnected ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--text-muted)]"}`}>
                 {displayPhone}
               </p>
               {(waConfig.phone_number_id || tenant?.phone_number_id) && (
@@ -474,9 +469,7 @@ export default function Channels() {
                   Phone Number ID: {waConfig.phone_number_id || tenant?.phone_number_id}
                 </p>
               )}
-              {refreshMessage && (
-                <p className="text-[11px] pl-5 text-emerald-400 animate-fade-in">{refreshMessage}</p>
-              )}
+              {refreshMessage && <p className="text-[11px] pl-5 text-emerald-700 dark:text-emerald-400 animate-fade-in">{refreshMessage}</p>}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -494,48 +487,72 @@ export default function Channels() {
                 type="button"
                 onClick={handleRefresh}
                 disabled={refreshing}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-[12px] font-semibold transition-all hover:opacity-80 disabled:opacity-50"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-[12px] font-semibold transition-all hover:opacity-80 disabled:opacity-50 border"
                 style={{
-                  background: isConnected ? "rgba(37,211,102,0.15)" : "rgba(245,158,11,0.15)",
-                  color: isConnected ? "#06d6a0" : "#f59e0b",
-                  border: isConnected ? "1px solid rgba(37,211,102,0.2)" : "1px solid rgba(245,158,11,0.2)"
-                }}>
-                <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
-                {refreshing ? "Verificando..." : "Verificar Status"}
+                  background: isConnected ? "rgba(16,185,129,0.12)" : "rgba(245,158,11,0.12)",
+                  borderColor: isConnected ? "rgba(16,185,129,0.25)" : "rgba(245,158,11,0.25)",
+                }}
+              >
+                <RefreshCw size={13} className={`${refreshing ? "animate-spin" : ""} ${isConnected ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`} />
+                <span className={isConnected ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}>
+                  {refreshing ? "Verificando..." : "Verificar Status"}
+                </span>
               </button>
             </div>
           </div>
         </div>
 
+        {/* Concierge Assistido CTA para PMEs */}
+        {!isConnected && (
+          <div className="mt-5 p-4 rounded-xl bg-teal-500/10 border border-teal-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <HelpCircle size={17} className="text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <p className="font-bold text-[var(--text-primary)]">Não quer configurar a Meta API sozinho?</p>
+                <p className="text-[var(--text-secondary)] mt-0.5">
+                  Nossa equipe faz a ativação oficial do seu número com você em uma chamada rápida de 15 minutos, sem custo adicional.
+                </p>
+              </div>
+            </div>
+            <a
+              href={SUPPORT_WA_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 self-start sm:self-center transition-colors"
+            >
+              Ativação Assistida Grátis (WhatsApp)
+              <ExternalLink size={12} />
+            </a>
+          </div>
+        )}
+
         {/* Self-Service Credentials Configuration Panel */}
         {(showConfigForm || !isConnected) && user?.role !== "viewer" && (
-          <form
-            onSubmit={handleSaveWhatsApp}
-            className="relative mt-6 pt-6 border-t border-[var(--border-subtle)] space-y-4 animate-fade-scale"
-          >
+          <form onSubmit={handleSaveWhatsApp} className="relative mt-6 pt-6 border-t border-[var(--border-subtle)] space-y-4 animate-fade-scale">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-                  <Key size={15} className="text-cyan-400" />
+                  <Key size={15} className="text-cyan-700 dark:text-cyan-400" />
                   Configuração Self-Service — Meta WhatsApp Cloud API
                 </h3>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Insira o Phone Number ID e o Token Permanente gerados no painel Meta for Developers
+                  Para o webhook único da ZapAI validar as mensagens com segurança, conecte seu número pelo App Oficial ZapAI ou informe as credenciais abaixo:
                 </p>
               </div>
               {waConfig.has_token && (
-                <span className="badge badge-success text-[10px]">
-                  Token Criptografado ({waConfig.token_preview})
-                </span>
+                <span className="badge badge-success text-[10px]">Token Criptografado ({waConfig.token_preview})</span>
               )}
             </div>
 
             {waMessage.text && (
-              <div className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
-                waMessage.type === "success"
-                  ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-400"
-                  : "bg-red-500/10 border border-red-500/20 text-red-400"
-              }`}>
+              <div
+                role="status"
+                className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
+                  waMessage.type === "success"
+                    ? "bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400"
+                    : "bg-red-500/10 border border-red-500/25 text-red-700 dark:text-red-400"
+                }`}
+              >
                 {waMessage.type === "success" ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
                 <span>{waMessage.text}</span>
               </div>
@@ -543,22 +560,18 @@ export default function Channels() {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  Número do WhatsApp (com DDI)
-                </label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">Número do WhatsApp (com DDI)</label>
                 <input
                   type="text"
                   value={waConfig.clinic_phone}
                   onChange={(e) => setWaConfig((c) => ({ ...c, clinic_phone: e.target.value }))}
-                  placeholder="Ex: 5511999999999"
+                  placeholder="Ex: 5511987654321"
                   className="input-premium text-xs w-full font-mono"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  Phone Number ID (Meta Cloud API)
-                </label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">Phone Number ID (Meta Cloud API)</label>
                 <input
                   type="text"
                   value={waConfig.phone_number_id}
@@ -569,9 +582,7 @@ export default function Channels() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  System User Access Token (EAAG...)
-                </label>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">System User Access Token (EAAG...)</label>
                 <input
                   type="password"
                   value={waConfig.wa_access_token}
@@ -582,23 +593,16 @@ export default function Channels() {
               </div>
             </div>
 
-            {/* Webhook & Verify Token helpers */}
             <div className="space-y-3">
               <div className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold text-[var(--text-primary)]">
-                    URL de Callback do Webhook (para colar no Meta for Developers):
+                    URL de Callback do Webhook (Webhook único ZapAI):
                   </p>
-                  <code className="text-[11px] text-cyan-400 font-mono break-all">
-                    {waConfig.webhook_url}
-                  </code>
+                  <code className="text-[11px] text-cyan-700 dark:text-cyan-400 font-mono break-all">{waConfig.webhook_url}</code>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCopyWebhook}
-                  className="btn-ghost text-xs py-1.5 px-3 flex items-center gap-1.5 self-start sm:self-center shrink-0"
-                >
-                  {webhookCopied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                <button type="button" onClick={handleCopyWebhook} className="btn-ghost text-xs py-1.5 px-3 flex items-center gap-1.5 self-start sm:self-center shrink-0">
+                  {webhookCopied ? <Check size={13} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={13} />}
                   {webhookCopied ? "URL Copiada!" : "Copiar Webhook URL"}
                 </button>
               </div>
@@ -606,53 +610,54 @@ export default function Channels() {
               {waConfig.verify_token && (
                 <div className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold text-[var(--text-primary)]">
-                      Token de Verificação do Webhook (Verify Token):
-                    </p>
-                    <code className="text-[11px] text-cyan-400 font-mono break-all">
-                      {waConfig.verify_token}
-                    </code>
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">Token de Verificação do Webhook (Verify Token):</p>
+                    <code className="text-[11px] text-cyan-700 dark:text-cyan-400 font-mono break-all">{waConfig.verify_token}</code>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyVerifyToken}
-                    className="btn-ghost text-xs py-1.5 px-3 flex items-center gap-1.5 self-start sm:self-center shrink-0"
-                  >
-                    {verifyCopied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                  <button type="button" onClick={handleCopyVerifyToken} className="btn-ghost text-xs py-1.5 px-3 flex items-center gap-1.5 self-start sm:self-center shrink-0">
+                    {verifyCopied ? <Check size={13} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={13} />}
                     {verifyCopied ? "Token Copiado!" : "Copiar Verify Token"}
                   </button>
                 </div>
               )}
             </div>
 
+            {confirmDisconnect && (
+              <div role="alert" className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[var(--text-primary)] font-medium">
+                  Deseja desconectar o WhatsApp oficial? As mensagens deixarão de ser processadas via Meta Cloud API.
+                </span>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setConfirmDisconnect(false)} className="btn-ghost text-xs py-1 px-3">
+                    Cancelar
+                  </button>
+                  <button type="button" onClick={handleDisconnectWhatsApp} className="px-3 py-1 rounded-lg bg-red-600 text-white font-bold text-xs">
+                    Confirmar Desconexão
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {isConnected ? (
                 <button
                   type="button"
                   disabled={savingWa}
-                  onClick={handleDisconnectWhatsApp}
-                  className="px-3.5 py-2 text-xs font-semibold text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-xl transition border border-red-500/20"
+                  onClick={() => setConfirmDisconnect(true)}
+                  className="px-3.5 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 rounded-xl transition border border-red-500/25"
                 >
                   Desconectar WhatsApp
                 </button>
-              ) : <div />}
-              <div className="flex items-center gap-2">
+              ) : (
+                <div />
+              )}
+              <div className="flex items-center gap-2 flex-wrap">
                 {waConfig.phone_number_id && (
-                  <button
-                    type="button"
-                    disabled={testingWa}
-                    onClick={handleTestWhatsApp}
-                    className="btn-ghost text-xs py-2 px-4 flex items-center gap-1.5"
-                  >
+                  <button type="button" disabled={testingWa} onClick={handleTestWhatsApp} className="btn-ghost text-xs py-2 px-4 flex items-center gap-1.5">
                     <Wifi size={13} />
                     {testingWa ? "Testando API Meta..." : "Testar Conexão com a Meta"}
                   </button>
                 )}
-                <button
-                  type="submit"
-                  disabled={savingWa}
-                  className="btn-primary text-xs py-2.5 px-5"
-                >
+                <button type="submit" disabled={savingWa} className="btn-primary text-xs py-2.5 px-5">
                   {savingWa ? "Salvando Credenciais..." : "Salvar e Ativar WhatsApp"}
                 </button>
               </div>
@@ -660,21 +665,18 @@ export default function Channels() {
           </form>
         )}
 
-        {/* Status / Checklist row */}
         {isConnected && (
-          <div className="relative grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5"
-            style={{ borderTop: "1px solid rgba(37,211,102,0.15)" }}>
+          <div className="relative grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-emerald-500/20">
             {[
               { label: "Status do Canal", value: "Operacional", icon: ShieldCheck },
               { label: "Integração", value: "Meta Cloud v20.0", icon: CheckCircle2 },
               { label: "Atendente IA", value: tenant?.bot_name || "ZapAI", icon: Zap },
               { label: "Webhook", value: "Ativo", icon: MessageSquare },
             ].map((m, i) => (
-              <div key={i} className="flex items-center gap-2.5 px-3 py-2 rounded-xl"
-                style={{ background: "rgba(255,255,255,0.04)" }}>
-                <m.icon size={14} className="text-emerald-400 shrink-0" />
-                <div>
-                  <p className="text-[var(--text-primary)] font-black text-sm font-display">{m.value}</p>
+              <div key={i} className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)]">
+                <m.icon size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[var(--text-primary)] font-black text-sm font-display truncate">{m.value}</p>
                   <p className="text-[10px] text-[var(--text-muted)]">{m.label}</p>
                 </div>
               </div>

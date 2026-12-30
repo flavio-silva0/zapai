@@ -1,13 +1,13 @@
 "use strict";
 const router = require('express').Router();
 const db = require('../utils/database')();
-const { authClient, validateProfile } = require('../utils/registration');
+const registrationUtils = require('../utils/registration');
 const { criarToken, credentialVersion } = require('../middleware/authMiddleware');
 const { rateLimit } = require('../middleware/requestProtection');
 router.use(['/session', '/resend', '/recover', '/reset-password'], rateLimit({ limit: 15, windowMs: 15 * 60000 }));
 router.get('/config', async (req, res) => {
   try {
-    authClient();
+    registrationUtils.authClient();
     const settingsResponse = await fetch(process.env.SUPABASE_URL + '/auth/v1/settings', {
       headers: { apikey: process.env.SUPABASE_ANON_KEY }, signal: AbortSignal.timeout(8000),
     });
@@ -19,7 +19,7 @@ router.get('/config', async (req, res) => {
 });
 router.post('/register', async (req, res) => {
   let profile;
-  try { profile = validateProfile(req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try { profile = registrationUtils.validateProfile(req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
   const { email, password } = req.body;
   if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || typeof password !== 'string' || password.length < 10 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) return res.status(400).json({ error: 'Informe um e-mail válido e uma senha com pelo menos 10 caracteres, letras e números.' });
   try {
@@ -29,7 +29,7 @@ router.post('/register', async (req, res) => {
     const { data: existing, error: lookupError } = await db.from('users').select('id').eq('email', email.trim().toLowerCase()).maybeSingle();
     if (lookupError) throw new Error('storage unavailable');
     if (existing) return res.status(409).json({ error: 'Este e-mail já possui uma conta. Faça login.' });
-    const { data, error } = await authClient().auth.signUp({ email: email.trim().toLowerCase(), password, options: { emailRedirectTo: process.env.AUTH_REDIRECT_URL, data: { full_name: profile.nome } } });
+    const { data, error } = await registrationUtils.authClient().auth.signUp({ email: email.trim().toLowerCase(), password, options: { emailRedirectTo: process.env.AUTH_REDIRECT_URL, data: { full_name: profile.nome } } });
     if (error) return res.status(400).json({ error: 'Não foi possível enviar a confirmação. Tente novamente em alguns minutos.' });
     if (data.user?.id && data.user.identities?.length) {
       // Ignore duplicates so an unverified re-registration cannot overwrite personal data.
@@ -43,7 +43,7 @@ router.post('/session', async (req, res) => {
   const accessToken = req.body.accessToken;
   if (typeof accessToken !== 'string' || accessToken.length > 10000) return res.status(401).json({ error: 'Sessão inválida.' });
   try {
-    const { data, error } = await authClient().auth.getUser(accessToken);
+    const { data, error } = await registrationUtils.authClient().auth.getUser(accessToken);
     const identity = data.user;
     if (error || !identity?.email_confirmed_at || !identity.email) return res.status(401).json({ error: 'Confirme seu e-mail antes de continuar.' });
     let { data: user, error: lookupError } = await db.from('users').select('*').eq('auth_user_id', identity.id).maybeSingle();
@@ -53,7 +53,7 @@ router.post('/session', async (req, res) => {
       if (pending.error) throw new Error('storage unavailable');
       let profile = pending.data?.profile;
       if (!profile && !req.body.profile) return res.json({ needsProfile: true, email: identity.email, nome: identity.user_metadata?.full_name || '' });
-      if (!profile) { try { profile = validateProfile(req.body.profile); } catch (e) { return res.status(400).json({ error: e.message }); } }
+      if (!profile) { try { profile = registrationUtils.validateProfile({ ...req.body.profile, plan: req.body.profile?.plan ?? req.body.plan }); } catch (e) { return res.status(400).json({ error: e.message }); } }
       const result = await db.rpc('complete_account_registration', { p_auth_id: identity.id, p_email: identity.email.toLowerCase(), p_profile: profile });
       if (result.error) {
         if (result.error.code === '23505') return res.status(409).json({ error: 'Este e-mail já possui uma conta. Entre pelo método original.' });
@@ -64,9 +64,9 @@ router.post('/session', async (req, res) => {
       user = loaded.data;
     }
     if (!user.is_active) return res.status(403).json({ error: 'Conta desativada.' });
-    const tenantResult = await db.from('tenants').select('id,nome,status,bot_name,bot_emoji,trial_ends_at,plan,phone_number_id,clinic_name,clinic_phone').eq('id', user.tenant_id).single();
+    const tenantResult = await db.from('tenants').select('id,nome,status,bot_name,bot_emoji,trial_ends_at,plan,phone_number_id,clinic_name,clinic_phone,max_leads,is_ai_active,subscription_status').eq('id', user.tenant_id).single();
     const tenant = tenantResult.data;
-    if (tenantResult.error || !tenant || ['pausado','cancelado'].includes(tenant.status)) return res.status(403).json({ error: 'Conta indisponível.' });
+    if (tenantResult.error || !tenant || tenant.status === 'cancelado') return res.status(403).json({ error: 'Conta indisponível.' });
     const token = criarToken({ userId: user.id, tenantId: user.tenant_id, email: user.email, role: user.role, credentialVersion: credentialVersion(user.password_hash) });
     res.json({ token, user: { id: user.id, nome: user.nome, email: user.email, role: user.role }, tenant });
   } catch (_) { res.status(503).json({ error: 'Não foi possível concluir o cadastro. Tente novamente.' }); }
@@ -75,7 +75,7 @@ router.post('/reset-password', async (req, res) => {
   const { accessToken, password } = req.body;
   if (typeof accessToken !== 'string' || accessToken.length > 10000 || typeof password !== 'string' || password.length < 10 || Buffer.byteLength(password) > 72 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) return res.status(400).json({ error: 'Sessão ou senha inválida.' });
   try {
-    const { data, error } = await authClient().auth.getUser(accessToken);
+    const { data, error } = await registrationUtils.authClient().auth.getUser(accessToken);
     if (error || !data.user?.email_confirmed_at) return res.status(401).json({ error: 'Link inválido ou expirado.' });
     const current = await db.from('users').select('id').eq('auth_user_id', data.user.id).maybeSingle();
     if (current.error || !current.data) return res.status(400).json({ error: 'Esta conta usa o método de acesso original. Contate o suporte.' });
@@ -91,7 +91,7 @@ for (const path of ['/resend', '/recover']) router.post(path, async (req, res) =
   const email = req.body.email;
   if (typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Informe um e-mail válido.' });
   try {
-    const auth = authClient().auth;
+    const auth = registrationUtils.authClient().auth;
     const result = path === '/resend' ? await auth.resend({ type: 'signup', email, options: { emailRedirectTo: process.env.AUTH_REDIRECT_URL } }) : await auth.resetPasswordForEmail(email, { redirectTo: process.env.AUTH_REDIRECT_URL });
     if (result.error) return res.status(429).json({ error: 'Não foi possível enviar agora. Aguarde alguns minutos e tente novamente.' });
     res.json({ message: 'Se houver uma conta elegível, você receberá um link por e-mail.' });

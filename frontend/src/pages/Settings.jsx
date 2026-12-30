@@ -1,11 +1,11 @@
 import { useState, useContext, useEffect, useCallback } from "react";
 import {
   User, CreditCard, Users, Shield, Key, Bell,
-  Copy, Check, Zap, Lock, AlertCircle, X, ShieldAlert,
-  Sparkles, Crown, Building2, CheckCircle2, QrCode, ExternalLink, RefreshCw
+  Copy, Check, Lock, AlertCircle, X,
+  CheckCircle2, QrCode, ExternalLink, RefreshCw
 } from "lucide-react";
 import { AuthContext } from "../context/AuthContext";
-import { apiFetch, getStoredAuthToken } from "../api";
+import { apiFetch, getStoredAuthToken, resolveApiAbsoluteUrl } from "../api";
 import { useSearchParams } from "react-router-dom";
 import { useNotifications } from "../context/NotificationContext";
 
@@ -50,13 +50,13 @@ const DEFAULT_PLANS = [
     maxLeads: 150,
     priceMonthly: 69.90,
     priceAnnualMonthly: 59.90,
-    dailyAiQuota: 500,
+    dailyAiQuota: 600,
     features: [
       "Até 150 leads no CRM & WhatsApp",
       "Atendente IA 24/7 (Gemini Flash)",
       "Integração oficial Meta Cloud API",
       "Kanban CRM + Histórico em tempo real",
-      "Até 500 respostas de IA/dia",
+      "Até 600 respostas de IA/dia",
     ],
   },
   {
@@ -67,14 +67,14 @@ const DEFAULT_PLANS = [
     maxLeads: 300,
     priceMonthly: 119.90,
     priceAnnualMonthly: 99.90,
-    dailyAiQuota: 1200,
+    dailyAiQuota: 1500,
     popular: true,
     features: [
       "De 151 até 300 leads no CRM & WhatsApp",
       "Atendente IA 24/7 + RAG Avançado",
       "Qualificação e agendamento automático",
       "Transbordo humano inteligente",
-      "Até 1.200 respostas de IA/dia",
+      "Até 1.500 respostas de IA/dia",
     ],
   },
   {
@@ -85,13 +85,13 @@ const DEFAULT_PLANS = [
     maxLeads: 500,
     priceMonthly: 169.90,
     priceAnnualMonthly: 144.90,
-    dailyAiQuota: 2000,
+    dailyAiQuota: 3000,
     features: [
       "De 301 até 500 leads no CRM & WhatsApp",
       "Atendente IA 24/7 + Múltiplos documentos RAG",
       "Relatórios avançados e exportação CSV/PDF",
       "Prioridade na fila de processamento IA",
-      "Até 2.000 respostas de IA/dia",
+      "Até 3.000 respostas de IA/dia",
     ],
   },
   {
@@ -103,11 +103,11 @@ const DEFAULT_PLANS = [
     priceMonthly: 249.90,
     priceAnnualMonthly: 219.90,
     customPricing: true,
-    dailyAiQuota: 5000,
+    dailyAiQuota: 6000,
     features: [
       "Volume personalizado acima de 500 leads",
       "Múltiplos números de WhatsApp Cloud API",
-      "Cota de IA de alta capacidade (5.000+/dia)",
+      "Cota de IA de alta capacidade (6.000/dia)",
       "Onboarding assistido + Gerente dedicado",
       "SLA de disponibilidade prioritário",
     ],
@@ -213,6 +213,9 @@ export default function Settings() {
   const [checkoutError, setCheckoutError] = useState("");
   const [pixCopied, setPixCopied] = useState(false);
   const [confirmingSandbox, setConfirmingSandbox] = useState(false);
+  const [billingNotice, setBillingNotice] = useState({ type: "", text: "" });
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const checkoutParam = searchParams.get("checkout");
 
   const loadBillingSubscription = useCallback(async () => {
     setBillingLoading(true);
@@ -224,13 +227,17 @@ export default function Settings() {
         if (data.tenant?.billing_cycle === "annual") {
           setBillingCycle("annual");
         }
+        const methods = data.supportedPaymentMethods;
+        if (Array.isArray(methods) && methods.length > 0 && !methods.includes(checkoutMethod)) {
+          setCheckoutMethod(methods[0]);
+        }
       }
-    } catch (_) {
+    } catch {
       // Fallback to tenant context if offline
     } finally {
       setBillingLoading(false);
     }
-  }, []);
+  }, [checkoutMethod]);
 
   useEffect(() => {
     if (activeSection === "billing") {
@@ -238,17 +245,37 @@ export default function Settings() {
     }
   }, [activeSection, loadBillingSubscription]);
 
+  useEffect(() => {
+    if (checkoutParam === "success") {
+      setBillingNotice({ type: "success", text: "Pagamento confirmado! Sua assinatura foi atualizada." });
+      Promise.all([loadBillingSubscription(), refreshAuthSession()]);
+    } else if (checkoutParam === "canceled") {
+      setBillingNotice({ type: "warning", text: "Checkout cancelado. Nenhuma cobrança foi realizada." });
+    }
+  }, [checkoutParam, loadBillingSubscription, refreshAuthSession]);
+
+  const billingProvider = billingData?.provider || billingData?.billingProvider || "stripe";
+  const supportedPaymentMethods = Array.isArray(billingData?.supportedPaymentMethods) && billingData.supportedPaymentMethods.length > 0
+    ? billingData.supportedPaymentMethods
+    : billingProvider === "asaas"
+      ? ["PIX", "BOLETO", "CREDIT_CARD"]
+      : billingProvider === "sandbox"
+        ? ["PIX", "CREDIT_CARD"]
+        : ["CREDIT_CARD"];
+
   const handleOpenCheckout = (plan) => {
     setCheckoutModal(plan);
     setCheckoutResult(null);
     setCheckoutError("");
     setPixCopied(false);
+    setCheckoutMethod(supportedPaymentMethods[0] || "CREDIT_CARD");
   };
 
   const [openingPortal, setOpeningPortal] = useState(false);
 
   const handleOpenStripePortal = async () => {
     setOpeningPortal(true);
+    setBillingNotice({ type: "", text: "" });
     try {
       const res = await apiFetch("/api/billing/stripe/portal", { method: "POST" });
       const data = await res.json();
@@ -257,7 +284,7 @@ export default function Settings() {
         window.location.href = data.url;
       }
     } catch (err) {
-      alert(err.message);
+      setBillingNotice({ type: "error", text: err.message });
     } finally {
       setOpeningPortal(false);
     }
@@ -266,16 +293,17 @@ export default function Settings() {
   const [cancelingRenewal, setCancelingRenewal] = useState(false);
 
   const handleCancelRenewal = async () => {
-    if (!window.confirm("Deseja realmente cancelar a renovação automática da sua assinatura? Seu plano continuará ativo até o fim do período já contratado.")) return;
+    setConfirmCancelOpen(false);
     setCancelingRenewal(true);
+    setBillingNotice({ type: "", text: "" });
     try {
       const res = await apiFetch("/api/billing/cancel", { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Erro ao cancelar renovação.");
-      alert(data.message || "Renovação automática cancelada com sucesso.");
+      setBillingNotice({ type: "success", text: data.message || "Renovação automática cancelada com sucesso." });
       await Promise.all([loadBillingSubscription(), refreshAuthSession()]);
     } catch (err) {
-      alert(err.message);
+      setBillingNotice({ type: "error", text: err.message });
     } finally {
       setCancelingRenewal(false);
     }
@@ -284,6 +312,15 @@ export default function Settings() {
   const handleStartCheckout = async (e) => {
     e.preventDefault();
     if (!checkoutModal) return;
+    const cpfDigits = checkoutCpfCnpj.replace(/\D/g, "");
+    if (billingProvider === "asaas" && ![11, 14].includes(cpfDigits.length)) {
+      setCheckoutError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido para emissão via Asaas.");
+      return;
+    }
+    if (cpfDigits.length > 0 && ![11, 14].includes(cpfDigits.length)) {
+      setCheckoutError("CPF ou CNPJ inválido. Informe 11 ou 14 dígitos.");
+      return;
+    }
     setCheckoutLoading(true);
     setCheckoutError("");
     try {
@@ -293,13 +330,13 @@ export default function Settings() {
           planId: checkoutModal.id,
           billingCycle,
           paymentMethod: checkoutMethod,
-          cpfCnpj: checkoutCpfCnpj,
+          cpfCnpj: cpfDigits || undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Não foi possível iniciar o checkout.");
       setCheckoutResult(data);
-      if (data.checkoutUrl && !data.sandbox) {
+      if (data.checkoutUrl && !data.sandbox && !data.pixCopyPaste && !data.pixQrCode) {
         window.location.href = data.checkoutUrl;
         return;
       }
@@ -360,8 +397,8 @@ export default function Settings() {
       setPasswordError("Preencha a senha atual e a nova senha.");
       return;
     }
-    if (passwordForm.novaSenha.length < 8) {
-      setPasswordError("A nova senha deve ter pelo menos 8 caracteres.");
+    if (passwordForm.novaSenha.length < 10 || !/[A-Za-z]/.test(passwordForm.novaSenha) || !/\d/.test(passwordForm.novaSenha)) {
+      setPasswordError("A nova senha deve ter pelo menos 10 caracteres, incluindo letras e números.");
       return;
     }
     if (passwordForm.novaSenha !== passwordForm.confirmaSenha) {
@@ -517,11 +554,11 @@ export default function Settings() {
                 />
               </SettingRow>
 
-              <SettingRow label="WhatsApp Comercial" description="Telefone principal de atendimento (ex: 5511999999999)">
+              <SettingRow label="WhatsApp Comercial" description="Telefone principal de atendimento (ex: 5511987654321)">
                 <input
                   value={accountForm.clinic_phone}
                   onChange={e => setAccountForm(f => ({ ...f, clinic_phone: e.target.value }))}
-                  placeholder="5511999999999"
+                  placeholder="5511987654321"
                   className="input-premium text-[12px]"
                   style={{ width: 240 }}
                 />
@@ -548,6 +585,39 @@ export default function Settings() {
           {/* Billing & Plans */}
           {activeSection === "billing" && (
             <div className="space-y-6 animate-fade-scale">
+              {billingNotice.text && (
+                <div
+                  role="status"
+                  className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border ${
+                    billingNotice.type === "success"
+                      ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
+                      : billingNotice.type === "warning"
+                        ? "bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300"
+                        : "bg-red-500/10 border-red-500/25 text-red-700 dark:text-red-300"
+                  }`}
+                >
+                  <span>{billingNotice.text}</span>
+                  <button type="button" onClick={() => setBillingNotice({ type: "", text: "" })} className="underline">
+                    Fechar
+                  </button>
+                </div>
+              )}
+
+              {confirmCancelOpen && (
+                <div role="alert" className="p-4 rounded-xl bg-red-500/10 border border-red-500/25 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span className="text-[var(--text-primary)] font-medium">
+                    Deseja realmente cancelar a renovação automática? Seu plano continuará ativo até o fim do período atual.
+                  </span>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => setConfirmCancelOpen(false)} className="btn-ghost text-xs py-1.5 px-3">
+                      Manter Assinatura
+                    </button>
+                    <button type="button" onClick={handleCancelRenewal} className="px-3.5 py-1.5 rounded-lg bg-red-600 text-white font-bold text-xs">
+                      Confirmar Cancelamento
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Current Plan & Lead Usage Card */}
               <div className="bg-gradient-to-br from-[var(--clr-primary)]/12 via-[var(--bg-surface)] to-[var(--clr-info)]/8 border border-[var(--clr-primary)]/25 rounded-2xl p-6">
@@ -571,9 +641,9 @@ export default function Settings() {
                               : (tenant?.status?.toUpperCase() || "Pendente")}
                       </span>
                     </div>
-                    <h2 className="text-[var(--text-primary)] font-black text-2xl font-display flex items-center gap-2">
+                    <h2 className="text-[var(--text-primary)] font-black text-2xl font-display flex items-center gap-2 flex-wrap">
                       Plano {usage.planName}
-                      <span className="text-xs font-semibold text-cyan-400 bg-cyan-500/10 border border-cyan-500/20 px-2.5 py-0.5 rounded-full">
+                      <span className="text-xs font-semibold text-cyan-700 dark:text-cyan-400 bg-cyan-500/10 border border-cyan-500/25 px-2.5 py-0.5 rounded-full">
                         {usage.leadRangeLabel}
                       </span>
                     </h2>
@@ -587,12 +657,12 @@ export default function Settings() {
                   </div>
 
                   <div className="flex items-center gap-2 self-start md:self-center flex-wrap">
-                    {billingData?.tenant?.billing_customer_id && (
+                    {billingProvider === "stripe" && billingData?.tenant?.billing_customer_id && (
                       <button
                         type="button"
                         onClick={handleOpenStripePortal}
                         disabled={openingPortal}
-                        className="btn-ghost text-xs flex items-center gap-1.5 py-2 px-3 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/10"
+                        className="btn-ghost text-xs flex items-center gap-1.5 py-2 px-3 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10"
                       >
                         <CreditCard size={13} />
                         {openingPortal ? "Abrindo..." : "Portal Stripe"}
@@ -601,9 +671,9 @@ export default function Settings() {
                     {billingData?.tenant?.subscription_status !== "canceled_at_period_end" && ["ativo", "active"].includes(billingData?.tenant?.status || tenant?.status) && (
                       <button
                         type="button"
-                        onClick={handleCancelRenewal}
+                        onClick={() => setConfirmCancelOpen(true)}
                         disabled={cancelingRenewal}
-                        className="px-3 py-2 text-xs font-semibold text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-xl transition border border-red-500/20 disabled:opacity-50"
+                        className="px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 rounded-xl transition border border-red-500/25 disabled:opacity-50"
                       >
                         {cancelingRenewal ? "Cancelando..." : "Cancelar Renovação"}
                       </button>
@@ -632,14 +702,14 @@ export default function Settings() {
                     </span>
                   </div>
 
-                  <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden p-0.5 border border-white/5">
+                  <div className="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden p-0.5 border border-[var(--border-subtle)]">
                     <div
                       className={`h-full rounded-full transition-all duration-500 ${
                         usage.limitReached
                           ? "bg-red-500"
                           : usage.nearLimit
                             ? "bg-amber-500"
-                            : "bg-gradient-to-r from-cyan-400 to-emerald-400"
+                            : "bg-gradient-to-r from-cyan-500 to-emerald-500"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(2, usage.usagePercent || 0))}%` }}
                     />
@@ -652,7 +722,7 @@ export default function Settings() {
                         : `Restam ${usage.remainingLeads} leads disponíveis no seu plano atual.`}
                     </span>
                     {usage.recommendedUpgradePlanId && usage.recommendedUpgradePlanId !== activePlanId && (
-                      <span className="text-amber-400 font-semibold">
+                      <span className="text-amber-700 dark:text-amber-400 font-semibold">
                         Recomendado: Upgrade para {usage.recommendedUpgradePlanId.toUpperCase()}
                       </span>
                     )}
@@ -693,8 +763,12 @@ export default function Settings() {
                     }`}
                   >
                     Anual
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-extrabold">
-                      -15%
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded font-extrabold ${
+                      billingCycle === "annual"
+                        ? "bg-emerald-950/20 text-slate-950"
+                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    }`}>
+                      Até 17% OFF
                     </span>
                   </button>
                 </div>
@@ -726,12 +800,10 @@ export default function Settings() {
 
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-2">
-                          <span className="text-xs font-bold uppercase tracking-wider text-cyan-400">
+                          <span className="text-xs font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                             {plan.leadRangeLabel}
                           </span>
-                          {isCurrent && (
-                            <span className="badge badge-success text-[9px]">Plano Atual</span>
-                          )}
+                          {isCurrent && <span className="badge badge-success text-[9px]">Plano Atual</span>}
                         </div>
 
                         <h4 className="text-lg font-black text-[var(--text-primary)] font-display">
@@ -757,7 +829,7 @@ export default function Settings() {
                               </span>
                               <span className="text-xs text-[var(--text-muted)]">/mês</span>
                               {billingCycle === "annual" && (
-                                <p className="text-[10px] text-emerald-400 mt-0.5 font-semibold">
+                                <p className="text-[10px] text-emerald-700 dark:text-emerald-400 mt-0.5 font-semibold">
                                   Economia no ciclo anual
                                 </p>
                               )}
@@ -780,15 +852,15 @@ export default function Settings() {
                           <button
                             type="button"
                             onClick={() => handleOpenCheckout(plan)}
-                            className="w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30"
+                            className="w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 hover:bg-purple-500/25"
                           >
                             Contratar Enterprise
                           </button>
                           <a
-                            href="https://wa.me/5511999999999?text=Ol%C3%A1!%20Quero%20cotar%20o%20plano%20Enterprise%20acima%20de%20500%20leads%20no%20ZapAI"
+                            href={`https://wa.me/5511962566086?text=${encodeURIComponent("Olá! Quero cotar o plano Enterprise acima de 500 leads no ZapAI")}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="block text-center text-[11px] text-[var(--text-muted)] hover:text-cyan-400"
+                            className="block text-center text-[11px] text-[var(--text-muted)] hover:text-cyan-700 dark:hover:text-cyan-400"
                           >
                             Ou falar com consultor →
                           </a>
@@ -799,9 +871,9 @@ export default function Settings() {
                           onClick={() => handleOpenCheckout(plan)}
                           className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all ${
                             isCurrent
-                              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25"
                               : plan.popular
-                                ? "bg-cyan-400 text-slate-950 hover:bg-cyan-300 shadow"
+                                ? "bg-cyan-500 text-slate-950 hover:bg-cyan-400 shadow"
                                 : "btn-primary"
                           }`}
                         >
@@ -1064,15 +1136,15 @@ export default function Settings() {
                       <p className="font-semibold text-[var(--text-primary)]">Webhook Stripe (Oficial)</p>
                       <button
                         type="button"
-                        onClick={() => handleCopyEndpoint(`${window.location.origin}/api/billing/webhooks/stripe`, "stripe")}
+                        onClick={() => handleCopyEndpoint(resolveApiAbsoluteUrl("/api/billing/webhooks/stripe"), "stripe")}
                         className="btn-ghost text-[10px] py-1 px-2 flex items-center gap-1"
                       >
-                        {copiedEndpoint === "stripe" ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+                        {copiedEndpoint === "stripe" ? <Check size={11} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={11} />}
                         {copiedEndpoint === "stripe" ? "Copiado" : "Copiar"}
                       </button>
                     </div>
-                    <code className="text-[11px] text-cyan-400 font-mono break-all">
-                      {window.location.origin}/api/billing/webhooks/stripe
+                    <code className="text-[11px] text-cyan-700 dark:text-cyan-400 font-mono break-all">
+                      {resolveApiAbsoluteUrl("/api/billing/webhooks/stripe")}
                     </code>
                     <p className="text-[10px] text-[var(--text-muted)] mt-1">
                       Eventos suportados: <code>checkout.session.completed</code>, <code>invoice.paid</code>, <code>customer.subscription.deleted</code>
@@ -1084,15 +1156,15 @@ export default function Settings() {
                       <p className="font-semibold text-[var(--text-primary)]">Webhook Meta WhatsApp Cloud API</p>
                       <button
                         type="button"
-                        onClick={() => handleCopyEndpoint(`${window.location.origin}/webhook/whatsapp`, "whatsapp")}
+                        onClick={() => handleCopyEndpoint(resolveApiAbsoluteUrl("/webhook/whatsapp"), "whatsapp")}
                         className="btn-ghost text-[10px] py-1 px-2 flex items-center gap-1"
                       >
-                        {copiedEndpoint === "whatsapp" ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+                        {copiedEndpoint === "whatsapp" ? <Check size={11} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={11} />}
                         {copiedEndpoint === "whatsapp" ? "Copiado" : "Copiar"}
                       </button>
                     </div>
-                    <code className="text-[11px] text-cyan-400 font-mono break-all">
-                      {window.location.origin}/webhook/whatsapp
+                    <code className="text-[11px] text-cyan-700 dark:text-cyan-400 font-mono break-all">
+                      {resolveApiAbsoluteUrl("/webhook/whatsapp")}
                     </code>
                     <p className="text-[10px] text-[var(--text-muted)] mt-1">
                       Callback URL oficial para receber notificações de mensagens e status do WhatsApp.
@@ -1104,15 +1176,15 @@ export default function Settings() {
                       <p className="font-semibold text-[var(--text-primary)]">Webhook Alternativo Asaas</p>
                       <button
                         type="button"
-                        onClick={() => handleCopyEndpoint(`${window.location.origin}/api/billing/webhooks/asaas`, "asaas")}
+                        onClick={() => handleCopyEndpoint(resolveApiAbsoluteUrl("/api/billing/webhooks/asaas"), "asaas")}
                         className="btn-ghost text-[10px] py-1 px-2 flex items-center gap-1"
                       >
-                        {copiedEndpoint === "asaas" ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+                        {copiedEndpoint === "asaas" ? <Check size={11} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={11} />}
                         {copiedEndpoint === "asaas" ? "Copiado" : "Copiar"}
                       </button>
                     </div>
-                    <code className="text-[11px] text-cyan-400 font-mono break-all">
-                      {window.location.origin}/api/billing/webhooks/asaas
+                    <code className="text-[11px] text-cyan-700 dark:text-cyan-400 font-mono break-all">
+                      {resolveApiAbsoluteUrl("/api/billing/webhooks/asaas")}
                     </code>
                   </div>
                 </div>
@@ -1129,12 +1201,16 @@ export default function Settings() {
           <div className="bg-[var(--bg-surface)] border border-[var(--border-medium)] rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <span className="badge badge-brand text-[10px] mb-1">Stripe Checkout Oficial</span>
+                <span className="badge badge-brand text-[10px] mb-1">
+                  {billingProvider === "asaas" ? "Checkout Asaas (PIX / Boleto / Cartão)" : billingProvider === "sandbox" ? "Checkout Sandbox" : "Stripe Checkout Oficial"}
+                </span>
                 <h3 className="font-bold text-lg text-[var(--text-primary)]">
                   Assinar Plano {checkoutModal.name} ({checkoutModal.leadRangeLabel})
                 </h3>
               </div>
               <button
+                type="button"
+                aria-label="Fechar modal de checkout"
                 onClick={() => setCheckoutModal(null)}
                 className="p-1.5 rounded-lg hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
               >
@@ -1143,7 +1219,7 @@ export default function Settings() {
             </div>
 
             {checkoutError && (
-              <div className="p-3 rounded-xl text-xs flex items-center gap-2 bg-red-500/10 border border-red-500/20 text-red-400">
+              <div role="alert" className="p-3 rounded-xl text-xs flex items-center gap-2 bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400">
                 <AlertCircle size={14} className="shrink-0" />
                 <span>{checkoutError}</span>
               </div>
@@ -1154,39 +1230,67 @@ export default function Settings() {
                 <div className="p-4 rounded-xl bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] flex items-center justify-between">
                   <div>
                     <p className="text-xs font-bold text-[var(--text-primary)]">
-                      Plano {checkoutModal.name} · Ciclo {billingCycle === "annual" ? "Anual (-15%)" : "Mensal"}
+                      Plano {checkoutModal.name} · Ciclo {billingCycle === "annual" ? "Anual" : "Mensal"}
                     </p>
                     <p className="text-[11px] text-[var(--text-muted)]">
                       Capacidade: {checkoutModal.leadRangeLabel} · {checkoutModal.dailyAiQuota} msg IA/dia
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-lg font-black text-cyan-400 font-display">
+                    <p className="text-lg font-black text-cyan-700 dark:text-cyan-400 font-display">
                       R$ {(billingCycle === "annual" ? checkoutModal.priceAnnualMonthly : checkoutModal.priceMonthly).toFixed(2).replace(".", ",")}
                       <span className="text-[11px] font-normal text-[var(--text-muted)]">/mês</span>
                     </p>
                   </div>
                 </div>
 
+                {supportedPaymentMethods.length > 1 && (
+                  <div>
+                    <p className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">Forma de Pagamento</p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {supportedPaymentMethods.map((method) => {
+                        const label = method === "PIX" ? "PIX" : method === "BOLETO" ? "Boleto" : "Cartão";
+                        return (
+                          <button
+                            key={method}
+                            type="button"
+                            onClick={() => setCheckoutMethod(method)}
+                            className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                              checkoutMethod === method
+                                ? "bg-teal-600 text-white border-teal-600"
+                                : "bg-[var(--bg-base)] text-[var(--text-primary)] border-[var(--border-medium)]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
-                      <Shield size={14} className="text-cyan-400" />
-                      Pagamento Seguro via Stripe
+                    <span className="text-xs font-bold text-cyan-800 dark:text-cyan-300 flex items-center gap-1.5">
+                      <Shield size={14} className="text-cyan-700 dark:text-cyan-400" />
+                      Pagamento Seguro via {billingProvider === "asaas" ? "Asaas" : billingProvider === "sandbox" ? "Sandbox" : "Stripe"}
                     </span>
-                    <span className="text-[10px] font-mono text-cyan-400/80 uppercase">Oficial</span>
+                    <span className="text-[10px] font-mono text-cyan-700 dark:text-cyan-400 uppercase">Oficial</span>
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                    Você será direcionado para o Stripe Checkout oficial. Aceita <strong>Cartão de Crédito</strong>, <strong>PIX</strong>, <strong>Apple Pay</strong> e <strong>Google Pay</strong> com faturamento transparente em BRL (R$).
+                    {billingProvider === "asaas"
+                      ? "Pagamento em BRL (R$) com suporte a PIX instantâneo, Boleto Bancário e Cartão de Crédito."
+                      : "Você será direcionado para o Stripe Checkout oficial com cobrança recorrente no Cartão de Crédito em BRL (R$)."}
                   </p>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                    CPF ou CNPJ do Titular (Opcional — para Nota Fiscal)
+                    CPF ou CNPJ do Titular {billingProvider === "asaas" ? "(Obrigatório — Asaas)" : "(Opcional — para Nota Fiscal)"}
                   </label>
                   <input
                     type="text"
+                    required={billingProvider === "asaas"}
                     value={checkoutCpfCnpj}
                     onChange={(e) => setCheckoutCpfCnpj(e.target.value)}
                     placeholder="000.000.000-00 ou 00.000.000/0001-00"
@@ -1195,19 +1299,11 @@ export default function Settings() {
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setCheckoutModal(null)}
-                    className="btn-ghost text-xs py-2.5 px-4"
-                  >
+                  <button type="button" onClick={() => setCheckoutModal(null)} className="btn-ghost text-xs py-2.5 px-4">
                     Cancelar
                   </button>
-                  <button
-                    type="submit"
-                    disabled={checkoutLoading}
-                    className="btn-primary text-xs py-2.5 px-5 flex items-center gap-1.5"
-                  >
-                    {checkoutLoading ? "Conectando ao Stripe..." : "Prosseguir para Stripe Checkout →"}
+                  <button type="submit" disabled={checkoutLoading} className="btn-primary text-xs py-2.5 px-5 flex items-center gap-1.5">
+                    {checkoutLoading ? "Gerando cobrança..." : billingProvider === "asaas" ? "Gerar Cobrança →" : "Prosseguir para Stripe Checkout →"}
                   </button>
                 </div>
               </form>
@@ -1215,18 +1311,12 @@ export default function Settings() {
               <div className="space-y-4">
                 {checkoutResult.confirmed ? (
                   <div className="p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-center space-y-3">
-                    <CheckCircle2 size={36} className="text-emerald-400 mx-auto" />
-                    <h4 className="font-bold text-base text-emerald-300">
-                      {checkoutResult.message}
-                    </h4>
+                    <CheckCircle2 size={36} className="text-emerald-600 dark:text-emerald-400 mx-auto" />
+                    <h4 className="font-bold text-base text-emerald-700 dark:text-emerald-300">{checkoutResult.message}</h4>
                     <p className="text-xs text-[var(--text-secondary)]">
                       Seu limite de leads e cota diária de IA já foram atualizados em toda a plataforma.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setCheckoutModal(null)}
-                      className="btn-primary text-xs py-2 px-6 mx-auto"
-                    >
+                    <button type="button" onClick={() => setCheckoutModal(null)} className="btn-primary text-xs py-2 px-6 mx-auto">
                       Concluir
                     </button>
                   </div>
@@ -1235,29 +1325,31 @@ export default function Settings() {
                     <div className="p-4 rounded-xl bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                          <QrCode size={15} className="text-cyan-400" />
+                          <QrCode size={15} className="text-cyan-700 dark:text-cyan-400" />
                           Cobrança Gerada ({checkoutResult.provider?.toUpperCase()})
                         </span>
-                        <span className="font-mono font-bold text-sm text-emerald-400">
-                          {checkoutResult.amountFormatted}
-                        </span>
+                        <span className="font-mono font-bold text-sm text-emerald-700 dark:text-emerald-400">{checkoutResult.amountFormatted}</span>
                       </div>
+
+                      {checkoutResult.pixQrCode && (
+                        <div className="flex justify-center py-2">
+                          <img
+                            src={checkoutResult.pixQrCode.startsWith("data:") || checkoutResult.pixQrCode.startsWith("http")
+                              ? checkoutResult.pixQrCode
+                              : `data:image/png;base64,${checkoutResult.pixQrCode}`}
+                            alt="QR Code PIX"
+                            className="w-40 h-40 rounded-xl border border-[var(--border-medium)] bg-white p-2 object-contain"
+                          />
+                        </div>
+                      )}
 
                       {checkoutResult.pixCopyPaste && (
                         <div className="space-y-1.5">
                           <p className="text-[11px] text-[var(--text-muted)]">Código PIX Copia e Cola:</p>
                           <div className="flex items-center gap-2">
-                            <input
-                              readOnly
-                              value={checkoutResult.pixCopyPaste}
-                              className="input-premium text-[11px] font-mono flex-1"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleCopyPix(checkoutResult.pixCopyPaste)}
-                              className="btn-ghost text-xs py-2 px-3 flex items-center gap-1"
-                            >
-                              {pixCopied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                            <input readOnly value={checkoutResult.pixCopyPaste} className="input-premium text-[11px] font-mono flex-1" />
+                            <button type="button" onClick={() => handleCopyPix(checkoutResult.pixCopyPaste)} className="btn-ghost text-xs py-2 px-3 flex items-center gap-1">
+                              {pixCopied ? <Check size={13} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={13} />}
                               {pixCopied ? "Copiado" : "Copiar"}
                             </button>
                           </div>
@@ -1271,16 +1363,14 @@ export default function Settings() {
                           rel="noreferrer"
                           className="btn-primary text-xs py-2.5 px-4 w-full flex items-center justify-center gap-1.5 text-center font-bold"
                         >
-                          Pagar com Stripe Checkout Seguro <ExternalLink size={13} />
+                          Abrir Fatura / Checkout Seguro <ExternalLink size={13} />
                         </a>
                       )}
                     </div>
 
                     {checkoutResult.sandbox && (
                       <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/25 space-y-2.5">
-                        <p className="text-xs text-cyan-200 font-semibold">
-                          Ambiente de Homologação / Sandbox Ativo
-                        </p>
+                        <p className="text-xs text-cyan-800 dark:text-cyan-200 font-semibold">Ambiente de Homologação / Sandbox Ativo</p>
                         <p className="text-[11px] text-[var(--text-secondary)]">
                           Você pode confirmar o pagamento instantaneamente abaixo para ativar o plano <strong>{checkoutModal.name}</strong> na conta de teste.
                         </p>
@@ -1352,7 +1442,7 @@ export default function Settings() {
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                  Nova Senha (mínimo 8 caracteres)
+                  Nova Senha (mínimo 10 caracteres, letras e números)
                 </label>
                 <input
                   type="password"

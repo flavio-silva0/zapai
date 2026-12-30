@@ -1,21 +1,20 @@
 # 📁 prompts/ — Biblioteca de Prompts por Nicho
 
-Esta pasta é a **central de configuração da IA** para cada cliente.
-Para trocar o nicho ou cliente, você só precisa apontar o arquivo correto no `.env`.
+Esta pasta reúne **templates prontos por segmento** (`_TEMPLATE-*.txt`) e exemplos de referência para acelerar o onboarding dos clientes no ZapAI.
 
 ---
 
-## Como funciona
+## Como funciona na arquitetura Multi-Tenant (v3+)
 
-O sistema lê o arquivo de prompt definido pela variável `PROMPT_FILE` no `.env`:
+No ZapAI v3+, cada organização (`tenant`) armazena seu próprio system prompt no campo `tenants.prompt_text` no banco de dados (Supabase), sem precisar editar `.env` ou reiniciar o servidor.
 
-```env
-# No .env do projeto:
-PROMPT_FILE=dental-odontosorriso
-BOT_NAME=ZapAI
+Os templates `_TEMPLATE-*.txt` desta pasta são servidos automaticamente pelo backend através do endpoint autenticado:
+
+```http
+GET /api/admin/prompt-templates
 ```
 
-O sistema vai carregar o arquivo `prompts/dental-odontosorriso.txt` automaticamente.
+E podem ser selecionados diretamente na tela **Treinar IA / Magic Setup** do painel ou personalizados em `tenants.prompt_text`.
 
 ---
 
@@ -23,7 +22,10 @@ O sistema vai carregar o arquivo `prompts/dental-odontosorriso.txt` automaticame
 
 | Arquivo | Nicho | Status |
 |---|---|---|
-| `dental-odontosorriso.txt` | Clínica dental OdontoSorriso (exemplo real, pronto) | ✅ Pronto |
+| `dental-odontosorriso.txt` | Clínica dental OdontoSorriso (exemplo completo) | ✅ Exemplo |
+| `agencia-lado-b-propaganda.txt` | Agência de propaganda (exemplo completo) | ✅ Exemplo |
+| `cantinho-mineiro-lua.txt` | Restaurante mineiro (exemplo completo) | ✅ Exemplo |
+| `imobiliaria-central-fj.txt` | Imobiliária (exemplo completo) | ✅ Exemplo |
 | `_TEMPLATE-dental.txt` | Clínicas odontológicas | 📋 Template |
 | `_TEMPLATE-petshop.txt` | Pet shops | 📋 Template |
 | `_TEMPLATE-imobiliaria.txt` | Imobiliárias e corretores | 📋 Template |
@@ -44,84 +46,20 @@ O sistema vai carregar o arquivo `prompts/dental-odontosorriso.txt` automaticame
 | `_TEMPLATE-empresa-ti-suporte.txt` | Empresas de TI e suporte técnico | 📋 Template |
 | `_TEMPLATE-empresa-construcao.txt` | Construtoras e reformas | 📋 Template |
 
-> **Convenção de nomes:**
-> - `_TEMPLATE-` = modelo base, não edite diretamente.
-> - `nicho-nomedonegocio.txt` = arquivo pronto para um cliente específico.
+---
+
+## Como usar um template para um novo cliente
+
+1. No painel administrativo (**Configurar IA**), escolha um nicho em **Templates por Nicho** ou gere um prompt sob medida com o **Magic Setup**.
+2. Substitua todos os marcadores (`{{...}}` ou `[...]`) com os dados reais do cliente (nome do atendente, empresa, endereço, horários, serviços, preços e políticas).
+3. Cadastre documentos, links do site ou FAQs na **Base de Conhecimento (RAG)**.
+4. Valide o comportamento no **Simulador Sandbox** antes de ativar o atendimento no WhatsApp.
 
 ---
 
-## Como criar um prompt para um novo cliente
+## Boas práticas de prompt
 
-### Passo 1 — Copie o template do nicho
-
-```bash
-# Exemplo: novo cliente é uma clínica dental
-copy prompts\_TEMPLATE-dental.txt prompts\dental-nome-da-clinica.txt
-
-# Ou no Linux/Mac:
-cp prompts/_TEMPLATE-dental.txt prompts/dental-nome-da-clinica.txt
-```
-
-### Passo 2 — Preencha os dados do cliente
-
-Abra o arquivo copiado e substitua todos os valores marcados com `[COLCHETES]`.
-Cada template já tem instruções de o que preencher em cada seção.
-
-Os campos mais importantes de qualquer prompt:
-- **Nome da atendente** (a persona da IA — por padrão "ZapAI" ou o nome customizado pelo cliente)
-- **Nome do negócio**
-- **Endereço, telefone, horários**
-- **Lista de serviços e preços**
-- **Formas de pagamento**
-- **Política de agendamento**
-
-### Passo 3 — Aponte no `.env`
-
-```env
-PROMPT_FILE=dental-nome-da-clinica
-BOT_NAME=ZapAI
-CLINIC_NAME=Nome Oficial da Clínica
-CLINIC_PHONE=(11) 99999-9999
-```
-
-### Passo 4 — Reinicie o servidor
-
-```bash
-# Via PM2 (produção):
-pm2 restart zapai-backend
-
-# Via terminal (dev):
-npm start
-```
-
-Pronto! A IA já estará respondendo com a personalidade e informações do novo cliente.
-
----
-
-## Dicas para escrever um bom prompt
-
-1. **Seja específico** — Quanto mais detalhes (preços, horários, políticas), menos a IA vai "inventar".
-2. **Escreva no tom certo** — Petshop = carinhoso. Imobiliária = profissional. Salão = descolado.
-3. **Defina os limites** — Sempre diga o que a IA JAMAIS deve fazer (diagnósticos, promessas, etc.).
-4. **FAQs são ouro** — As perguntas frequentes pré-respondem 80% das dúvidas e deixam a IA mais assertiva.
-5. **Teste sempre** — Use a aba "Testar Agente" no painel para validar o prompt antes de colocar para o cliente.
-
----
-
-## Exemplo de fluxo completo para um novo cliente
-
-```
-Novo cliente: PetShop do Zé, São Paulo
-
-1. cp prompts/_TEMPLATE-petshop.txt prompts/petshop-ze-sp.txt
-2. Editar prompts/petshop-ze-sp.txt com dados reais do Zé
-3. No .env:
-   PROMPT_FILE=petshop-ze-sp
-   BOT_NAME=Mel
-   CLINIC_NAME=PetShop do Zé
-   CLINIC_PHONE=(11) 98888-7777
-4. pm2 restart zapai-backend
-5. Testar no painel → aba "Testar Agente"
-6. Mostrar para o Zé e coletar feedback
-7. Ajustar o .txt se necessário, repetir passo 4
-```
+1. **Transparência com o cliente**: não diga que é IA/robô de forma proativa, mas se o cliente perguntar diretamente, responda com honestidade e cordialidade, oferecendo transferência para um humano quando necessário.
+2. **Dados reais primeiro**: quanto mais claros os preços, horários e regras, menor o risco de alucinação.
+3. **Limites explícitos**: sempre especifique o que a assistente jamais deve fazer (diagnósticos médicos, promessas jurídicas/financeiras, descontos não autorizados).
+4. **Estilo WhatsApp**: mensagens curtas, naturais e objetivas, sem paredes de texto.

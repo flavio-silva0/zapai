@@ -1,7 +1,7 @@
 "use strict";
 const { createClient } = require('@supabase/supabase-js');
-function authClient() {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY || !process.env.AUTH_REDIRECT_URL) {
+function authClient({ requireRedirect = true } = {}) {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY || (requireRedirect && !process.env.AUTH_REDIRECT_URL)) {
     throw Object.assign(new Error('Cadastro indisponível. Configure a autenticação do Supabase.'), { statusCode: 503 });
   }
   const key = process.env.SUPABASE_ANON_KEY;
@@ -39,6 +39,12 @@ function validateProfile(body) {
   if (!/^\d{8}$/.test(p.cep) || !p.street || !p.number || !p.district || !p.city || !'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ').includes(p.state)) throw new Error('Preencha o endereço completo.');
   if (p.businessName.length < 2 || !['dental','imobiliaria','saude','varejo','servicos','alimentacao','educacao','outro'].includes(p.nicho)) throw new Error('Informe sua empresa e segmento.');
   if (body.acceptPrivacy !== true) throw new Error('Leia e aceite a Política de Privacidade.');
+  if (body.plan !== undefined && body.plan !== null && body.plan !== '') {
+    if (typeof body.plan !== 'string') throw new Error('Plano inválido.');
+    const plan = body.plan.trim().toLowerCase();
+    if (!['starter', 'growth', 'pro', 'enterprise'].includes(plan)) throw new Error('Plano inválido.');
+    p.plan = plan;
+  }
   p.privacy_version = '2026-09-30'; p.accepted_at = new Date().toISOString();
   return p;
 }
