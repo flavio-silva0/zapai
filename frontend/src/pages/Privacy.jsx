@@ -103,7 +103,7 @@ Para exercer seus direitos, utilize o canal direto de privacidade listado na Se�
       {/* ══════════════════════════════════════════════════════
           CONTENT
       ══════════════════════════════════════════════════════ */}
-      <main className="max-w-4xl mx-auto px-5 py-16">
+      <div className="max-w-4xl mx-auto px-5 py-16">
         <div className="mb-12">
           <p className="text-slate-500 text-sm font-semibold uppercase tracking-wider mb-4">
             Última atualização: {new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}
@@ -121,7 +121,7 @@ Para exercer seus direitos, utilize o canal direto de privacidade listado na Se�
             </section>
           ))}
         </div>
-      </main>
+      </div>
     </div>
   );
 }

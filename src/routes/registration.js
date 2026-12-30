@@ -51,20 +51,78 @@ router.get('/config', async (_req, res) => {
     res.status(503).json({ error: 'Cadastro com Google e confirmação por e-mail aguardam configuração.' });
   }
 });
-router.post('/register', async (req, res) => {
+const TENANT_PUBLIC_SELECT = 'id,nome,status,bot_name,bot_emoji,trial_ends_at,plan,phone_number_id,clinic_name,clinic_phone,max_leads,is_ai_active,subscription_status';
+
+/**
+ * Provisiona tenant/usuário via RPC idempotente e carrega o registro criado.
+ */
+async function provisionAccountUser(authUserId, email, profile) {
+  const result = await db.rpc('complete_account_registration', {
+    p_auth_id: authUserId,
+    p_email: email,
+    p_profile: profile,
+  });
+  if (result.error) {
+    if (result.error.code === '23505') return { conflict: true };
+    throw new Error('provision unavailable');
+  }
+  const loaded = await db.from('users').select('*').eq('auth_user_id', authUserId).single();
+  if (loaded.error || !loaded.data) throw new Error('storage unavailable');
+  return { user: loaded.data };
+}
+
+/**
+ * Carrega tenant ativo do usuário e assina o JWT de sessão da aplicação.
+ */
+async function buildAuthSessionResponse(user) {
+  if (!user.is_active) return { status: 403, body: { error: 'Conta desativada.' } };
+  const tenantResult = await db.from('tenants').select(TENANT_PUBLIC_SELECT).eq('id', user.tenant_id).single();
+  const tenant = tenantResult.data;
+  if (tenantResult.error || !tenant || tenant.status === 'cancelado') {
+    return { status: 403, body: { error: 'Conta indisponível.' } };
+  }
+  const token = criarToken({
+    userId: user.id,
+    tenantId: user.tenant_id,
+    email: user.email,
+    role: user.role,
+    credentialVersion: credentialVersion(user.password_hash),
+  });
+  return {
+    status: 200,
+    body: {
+      token,
+      user: { id: user.id, nome: user.nome, email: user.email, role: user.role },
+      tenant,
+    },
+  };
+}
+
+router.post('/register', rateLimit({ limit: 10, windowMs: 15 * 60000 }), async (req, res) => {
   let profile;
   try { profile = registrationUtils.validateProfile(req.body); } catch (e) { return res.status(400).json({ error: e.message }); }
   const { email, password } = req.body;
   if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || typeof password !== 'string' || password.length < 10 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) return res.status(400).json({ error: 'Informe um e-mail válido e uma senha com pelo menos 10 caracteres, letras e números.' });
+  const normalizedEmail = email.trim().toLowerCase();
   try {
     // Check the private storage before sending an email or creating an identity.
     const probe = await db.from('account_registrations').select('auth_user_id').limit(1);
     if (probe.error) throw new Error('storage unavailable');
-    const { data: existing, error: lookupError } = await db.from('users').select('id').eq('email', email.trim().toLowerCase()).maybeSingle();
+    const { data: existing, error: lookupError } = await db.from('users').select('id').eq('email', normalizedEmail).maybeSingle();
     if (lookupError) throw new Error('storage unavailable');
     if (existing) return res.status(409).json({ error: 'Este e-mail já possui uma conta. Faça login.' });
-    const { data, error } = await registrationUtils.authClient().auth.signUp({ email: email.trim().toLowerCase(), password, options: { emailRedirectTo: process.env.AUTH_REDIRECT_URL, data: { full_name: profile.nome } } });
+    const { data, error } = await registrationUtils.authClient().auth.signUp({ email: normalizedEmail, password, options: { emailRedirectTo: process.env.AUTH_REDIRECT_URL, data: { full_name: profile.nome } } });
     if (error) return res.status(400).json({ error: 'Não foi possível enviar a confirmação. Tente novamente em alguns minutos.' });
+    if (data.user?.id && data.user?.email_confirmed_at) {
+      if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return res.status(409).json({ error: 'Este e-mail já possui uma conta. Faça login.' });
+      }
+      const provisioned = await provisionAccountUser(data.user.id, normalizedEmail, profile);
+      if (provisioned.conflict) return res.status(409).json({ error: 'Este e-mail já possui uma conta. Faça login.' });
+      const session = await buildAuthSessionResponse(provisioned.user);
+      if (session.status !== 200) return res.status(session.status).json(session.body);
+      return res.status(201).json({ requiresConfirmation: false, ...session.body });
+    }
     if (data.user?.id && data.user.identities?.length) {
       // Ignore duplicates so an unverified re-registration cannot overwrite personal data.
       const saved = await db.from('account_registrations').upsert({ auth_user_id: data.user.id, profile }, { onConflict: 'auth_user_id', ignoreDuplicates: true });
@@ -88,21 +146,12 @@ router.post('/session', async (req, res) => {
       let profile = pending.data?.profile;
       if (!profile && !req.body.profile) return res.json({ needsProfile: true, email: identity.email, nome: identity.user_metadata?.full_name || '' });
       if (!profile) { try { profile = registrationUtils.validateProfile({ ...req.body.profile, plan: req.body.profile?.plan ?? req.body.plan }); } catch (e) { return res.status(400).json({ error: e.message }); } }
-      const result = await db.rpc('complete_account_registration', { p_auth_id: identity.id, p_email: identity.email.toLowerCase(), p_profile: profile });
-      if (result.error) {
-        if (result.error.code === '23505') return res.status(409).json({ error: 'Este e-mail já possui uma conta. Entre pelo método original.' });
-        throw new Error('provision unavailable');
-      }
-      const loaded = await db.from('users').select('*').eq('auth_user_id', identity.id).single();
-      if (loaded.error) throw new Error('storage unavailable');
-      user = loaded.data;
+      const provisioned = await provisionAccountUser(identity.id, identity.email.toLowerCase(), profile);
+      if (provisioned.conflict) return res.status(409).json({ error: 'Este e-mail já possui uma conta. Entre pelo método original.' });
+      user = provisioned.user;
     }
-    if (!user.is_active) return res.status(403).json({ error: 'Conta desativada.' });
-    const tenantResult = await db.from('tenants').select('id,nome,status,bot_name,bot_emoji,trial_ends_at,plan,phone_number_id,clinic_name,clinic_phone,max_leads,is_ai_active,subscription_status').eq('id', user.tenant_id).single();
-    const tenant = tenantResult.data;
-    if (tenantResult.error || !tenant || tenant.status === 'cancelado') return res.status(403).json({ error: 'Conta indisponível.' });
-    const token = criarToken({ userId: user.id, tenantId: user.tenant_id, email: user.email, role: user.role, credentialVersion: credentialVersion(user.password_hash) });
-    res.json({ token, user: { id: user.id, nome: user.nome, email: user.email, role: user.role }, tenant });
+    const session = await buildAuthSessionResponse(user);
+    res.status(session.status).json(session.body);
   } catch (_) { res.status(503).json({ error: 'Não foi possível concluir o cadastro. Tente novamente.' }); }
 });
 router.post('/reset-password', async (req, res) => {

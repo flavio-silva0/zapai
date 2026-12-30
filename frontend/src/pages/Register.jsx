@@ -224,10 +224,13 @@ export default function Register() {
       const res = await apiFetch(path, { method: "POST", body: JSON.stringify(body) });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || "Não foi possível criar sua conta.");
-      if (google) {
+      if (google || (result.token && result.user)) {
         login(result.token, result.user, result.tenant);
-        const { client } = await registrationClient();
-        await client.auth.signOut({ scope: "local" });
+        if (google) {
+          const { client } = await registrationClient();
+          await client.auth.signOut({ scope: "local" });
+        }
+        setForm((f) => ({ ...f, password: "", confirmPassword: "" }));
         navigate("/painel", { replace: true });
       } else {
         setSent(true);
