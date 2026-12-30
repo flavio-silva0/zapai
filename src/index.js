@@ -1162,6 +1162,10 @@ function clientCanReceiveEvent(client, targetTenantId) {
 
 function emitirEvento(evento, dados, explicitTenantId = null) {
   const targetTenantId = explicitTenantId || dados?.tenant_id || dados?.tenantId || null;
+  if (evento === "patient_updated") {
+    const { id, tenant_id, telefone, nome, status_kanban, is_ai_active, ai_memory, created_at, updated_at } = dados;
+    dados = { id, tenant_id, telefone, nome, status_kanban, is_ai_active, ai_memory, created_at, updated_at };
+  }
   const seq = ++sseEventSeq;
   const payload = `id: ${seq}\nevent: ${evento}\ndata: ${JSON.stringify(dados)}\n\n`;
 

@@ -140,6 +140,56 @@ const { app } = require('../src/index');
     assert.equal(event, null, 'A must not receive B events');
     abort.abort();
     await nextEvent.catch(() => {});
+
+    // A joined channel credential must be absent from live events and replay.
+    const fakeToken = 'synthetic-meta-token-for-sse-test';
+    await db.from('users_whatsapp').insert({
+      id: 950, tenant_id: 1, nome: 'Manual', telefone: '5511955555555', is_ai_active: true,
+      tenants: { id: 1, phone_number_id: 'TEST_PHONE_ID', wa_access_token: fakeToken },
+    });
+    await db.from('users').insert({ id: 3, tenant_id: 1, role: 'viewer', is_active: true, password_hash: 'viewer' });
+    const viewerToken = criarToken({ userId: 3, tenantId: 1, credentialVersion: credentialVersion('viewer') });
+    const readPatientUpdate = async response => {
+      const reader = response.body.getReader();
+      let buffer = '';
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          assert.equal(done, false, 'SSE ended before patient_updated was received');
+          buffer += Buffer.from(value).toString('utf8');
+          const blocks = buffer.split('\n\n');
+          buffer = blocks.pop();
+          for (const block of blocks) {
+            if (!block.includes('event: patient_updated\n')) continue;
+            const event = JSON.parse(block.split('\ndata: ')[1]);
+            if (event.id !== 950) continue;
+            assert.equal(event.is_ai_active, false);
+            assert.equal(event.telefone, '5511955555555');
+            assert.equal('tenants' in event, false);
+            assert.equal(block.includes(fakeToken), false);
+            return;
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+    };
+    const viewerHeaders = { Authorization: `Bearer ${viewerToken}` };
+    const live = await request('/api/events', { headers: viewerHeaders, signal: AbortSignal.timeout(3000) });
+    assert.equal(live.status, 200);
+    const sent = await request('/api/patients/950/send', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texto: 'Mensagem manual de teste' }),
+    });
+    assert.equal(sent.status, 200);
+    await readPatientUpdate(live);
+    const replay = await request('/api/events', {
+      headers: { ...viewerHeaders, 'Last-Event-ID': '0' },
+      signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(replay.status, 200);
+    await readPatientUpdate(replay);
     for (let i = 0; i < 15; i++) await request('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal((await request('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 429);
     console.log('Security regressions passed: session revocation, tenant, RBAC, HMAC, CORS, quota fail-closed, rate limit.');
