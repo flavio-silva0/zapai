@@ -392,6 +392,14 @@ export default function Channels() {
     }
   };
 
+  const handleCancelConfig = () => {
+    setShowConfigForm(false);
+    setConfirmDisconnect(false);
+    setWaMessage({ type: "", text: "" });
+    setWaConfig((prev) => ({ ...prev, wa_access_token: "" }));
+    loadWhatsAppConfig();
+  };
+
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-6xl">
       {/* ── Header ── */}
@@ -527,7 +535,7 @@ export default function Channels() {
         )}
 
         {/* Self-Service Credentials Configuration Panel */}
-        {(showConfigForm || !isConnected) && user?.role !== "viewer" && (
+        {showConfigForm && user?.role !== "viewer" && (
           <form onSubmit={handleSaveWhatsApp} className="relative mt-6 pt-6 border-t border-[var(--border-subtle)] space-y-4 animate-fade-scale">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -657,6 +665,14 @@ export default function Channels() {
                     {testingWa ? "Testando API Meta..." : "Testar Conexão com a Meta"}
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={handleCancelConfig}
+                  disabled={savingWa}
+                  className="btn-ghost text-xs py-2 px-4"
+                >
+                  Cancelar
+                </button>
                 <button type="submit" disabled={savingWa} className="btn-primary text-xs py-2.5 px-5">
                   {savingWa ? "Salvando Credenciais..." : "Salvar e Ativar WhatsApp"}
                 </button>
