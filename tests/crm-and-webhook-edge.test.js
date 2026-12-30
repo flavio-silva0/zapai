@@ -175,6 +175,27 @@ function makeWebhookPayload(messageObj) {
     await wait(70);
     assert.equal(global.__testState__.sentMessages.length, 0, "estouro de cota não deve enviar DEFAULT_AI_FALLBACK ao WhatsApp");
     assert.equal(DEFAULT_AI_FALLBACK.length > 0, true);
+    const blocked = db.whatsapp_message_processing.find(row => row.whatsapp_message_id === "quota-1");
+    assert.equal(blocked.status, "failed");
+    assert.equal(blocked.last_error, "ai_blocked:limit_or_inactive");
+    await db.from("whatsapp_message_processing").insert({
+      status: "failed", tenant_id: 2, patient_id: 999, whatsapp_message_id: "quota-other",
+      updated_at: new Date().toISOString(), last_error: "ai_blocked:control_unavailable",
+    });
+    const alerts = await req("GET", "/api/notifications");
+    assert.equal(alerts.status, 200);
+    const blockAlerts = alerts.body.notifications.filter(alert => alert.id.startsWith("alert:ai_block:"));
+    assert.equal(blockAlerts.length, 1);
+    assert.equal(blockAlerts[0].patient_id, blocked.patient_id);
+    assert.match(blockAlerts[0].href, /patientId=/);
+
+    clearTestState(); // Simula novo processo sem cache de IDs.
+    await req("POST", "/webhook/whatsapp", makeWebhookPayload({
+      id: "quota-1", from: "5511999993333", type: "text", text: { body: "__QUOTA__ quero saber preços" },
+    }), null);
+    await wait(70);
+    assert.equal(global.__testState__.geminiCalls.length, 0);
+    assert.equal(db.messages.filter(row => row.patient_id === blocked.patient_id).length, 1);
 
     // 9. Preservação de campos do CRM em ai_memory ao atualizar conversation_facts
     clearTestState();

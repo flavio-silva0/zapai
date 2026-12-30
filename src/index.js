@@ -18,7 +18,7 @@ const { createClient } = require("@supabase/supabase-js");
 const express = require("express");
 const cors = require("cors");
 const path = require("path");
-const { quotaModel } = require("./utils/aiQuota");
+const { quotaModel, AI_BLOCK, AI_BLOCK_REASONS } = require("./utils/aiQuota");
 const { recordedInsights, normalizeAiInsights } = require("./utils/contactInsights");
 const { detectPossibleHallucination, detectPromptInjection, wrapUntrustedText } = require("./utils/hallucination");
 const { rateLimit } = require("./middleware/requestProtection");
@@ -150,7 +150,7 @@ function claimIncomingMessage(messageId, details = {}) {
   }
 
   const current = getMessageProcessingState(messageId);
-  if (current && ["received", "processing", "answered"].includes(current.status)) {
+  if (current && (["received", "processing", "answered"].includes(current.status) || AI_BLOCK_REASONS.includes(current.reason))) {
     return { claimed: false, key: messageId, status: current.status };
   }
 
@@ -182,7 +182,7 @@ function updateIncomingMessageStatus(messageId, status, details = {}) {
     updatedAt: Date.now(),
   });
 
-  updateIncomingMessageStatusInDatabase(messageId, status, details).catch((err) => {
+  return updateIncomingMessageStatusInDatabase(messageId, status, details).catch((err) => {
     if (dbIdempotencyAvailable !== false) {
       console.warn(`⚠️ [IDEMPOTÊNCIA] Falha ao atualizar status no banco: ${err.message}`);
     }
@@ -202,16 +202,16 @@ async function claimIncomingMessageInDatabase(messageId, tenant, paramMsg) {
   try {
     const { data: existing, error: selectError } = await supabase
       .from("whatsapp_message_processing")
-      .select("status, updated_at")
+      .select("status, updated_at, last_error")
       .eq("whatsapp_message_id", messageId)
       .maybeSingle();
 
     if (selectError) throw selectError;
 
     if (existing) {
-      if (existing.status === "answered") {
+      if (existing.status === "answered" || AI_BLOCK_REASONS.includes(existing.last_error)) {
         dbIdempotencyAvailable = true;
-        return { claimed: false, status: existing.status, source: "database" };
+        return { claimed: false, status: existing.status, reason: existing.last_error, source: "database" };
       }
       if (["received", "processing"].includes(existing.status)) {
         const updatedMs = Date.parse(existing.updated_at || "");
@@ -902,7 +902,7 @@ async function consultarGeminiDinamicamente(historico, payloadObject, tenant, pa
       throw new Error("TypeError: Cannot read properties of undefined\n    at gerarResposta (/app/src/index.js:10:5)");
     }
     if (userText.includes("__QUOTA__")) {
-      throw Object.assign(new Error("Limite de IA atingido ou plano inativo."), { statusCode: 429, quota: true });
+      throw Object.assign(new Error("Limite de IA atingido ou plano inativo."), { statusCode: 429, quota: true, code: AI_BLOCK.LIMIT_OR_INACTIVE });
     }
     if (userText.includes("__MODEL_404__")) {
       if (process.env.TEST_FAIL_MODEL_404 === "true") {
@@ -2390,6 +2390,13 @@ app.post(
 
 let isShuttingDown = false;
 
+async function recordAiBlock(messageIds, patient, reason) {
+  await Promise.all(messageIds.map(id => updateIncomingMessageStatus(id, "failed", { patientId: patient.id, reason })));
+  const tenantId = patient.tenant_id;
+  console.warn("[AI BLOCK]", { tenantId, patientId: patient.id, reason });
+  emitirEvento("ai_quota_reached", { tenantId, patientId: patient.id, reason }, tenantId);
+}
+
 function schedulePatientDebounce(patient, tenant, telefoneUsuario, delayDebounceAtivo) {
   if (isShuttingDown) return;
   clearTimeout(debounceTimers.get(patient.id));
@@ -2473,9 +2480,7 @@ function schedulePatientDebounce(patient, tenant, telefoneUsuario, delayDebounce
           respostaObj = await consultarGeminiDinamicamente(historico, payloadModel, tenant, patient.ai_memory);
         } catch (e) {
           if (e.quota) {
-            console.warn(`⚠️ [QUOTA] Tenant ${tenant.id} bloqueado por cota/status: ${e.message}`);
-            emitirEvento("ai_quota_reached", { tenantId: tenant.id, patientId: patient.id, error: e.message }, tenant.id);
-            markItemsStatus("answered", { patientId: patient.id, skipped: "ai_quota_or_inactive" });
+            await recordAiBlock(itemMessageIds, patient, e.code);
             break;
           }
           console.error(`❌ [GEMINI ERROR] Falha ao processar IA: ${e.message}`);
@@ -2535,8 +2540,7 @@ function schedulePatientDebounce(patient, tenant, telefoneUsuario, delayDebounce
           });
         } catch (quotaErr) {
           if (quotaErr.quota) {
-            emitirEvento("ai_quota_reached", { tenantId: tenant.id, patientId: patient.id, error: quotaErr.message }, tenant.id);
-            markItemsStatus("answered", { patientId: patient.id, skipped: "ai_quota_or_inactive" });
+            await recordAiBlock(itemMessageIds, patient, quotaErr.code);
             break;
           }
           throw quotaErr;
@@ -2677,7 +2681,12 @@ async function processIncomingMessage(change, paramMsg) {
 
     const dbClaim = await claimIncomingMessageInDatabase(messageId, tenant, paramMsg);
     if (!dbClaim.claimed) {
-      updateIncomingMessageStatus(messageId, dbClaim.status, { source: dbClaim.source });
+      processedMessages.set(messageId, {
+        ...getMessageProcessingState(messageId),
+        status: dbClaim.status,
+        reason: dbClaim.reason,
+        updatedAt: Date.now(),
+      });
       console.log(`⏭️  [WEBHOOK] Mensagem ${messageId} já registrada no banco com status ${dbClaim.status}. Ignorando duplicata.`);
       return;
     }
@@ -2800,12 +2809,11 @@ async function processIncomingMessage(change, paramMsg) {
     const trialExpired = tenant.status === "trial" && (!tenant.trial_ends_at || Date.parse(tenant.trial_ends_at) <= Date.now());
     if (tenant.is_ai_active === false || ["pausado", "cancelado"].includes(tenant.status) || trialExpired) {
       const skipReason = tenant.is_ai_active === false
-        ? "tenant_ai_inactive"
+        ? AI_BLOCK.TENANT_AI_INACTIVE
         : trialExpired
-          ? "trial_expired"
-          : `tenant_${tenant.status}`;
-      emitirEvento("ai_quota_reached", { tenantId: tenant.id, patientId: patient.id, reason: skipReason }, tenant.id);
-      updateIncomingMessageStatus(messageId, "answered", { patientId: patient.id, skipped: skipReason });
+          ? AI_BLOCK.TRIAL_EXPIRED
+          : tenant.status === "pausado" ? AI_BLOCK.TENANT_PAUSED : AI_BLOCK.TENANT_CANCELLED;
+      await recordAiBlock([messageId], patient, skipReason);
       return;
     }
 
@@ -2842,12 +2850,12 @@ async function processIncomingMessage(change, paramMsg) {
     }
 
     // ── DEBOUNCE / QUEUE ────────────────────────────────
+    await updateIncomingMessageStatus(messageId, "processing", { patientId: patient.id });
     if (!userPayloadBuffers.has(patient.id)) {
       userPayloadBuffers.set(patient.id, []);
     }
     const buffer = userPayloadBuffers.get(patient.id);
     buffer.push({ textoParaGemini, rawUserText, inlineData, messageId, mediaKey, isAudio: paramMsg.type === "audio" });
-    updateIncomingMessageStatus(messageId, "processing", { patientId: patient.id });
 
     // Se já estiver sendo processado pela IA, não reinicia o timer.
     // O loop 'while' abaixo (ou reagendamento no finally) vai pegar o conteúdo novo do buffer.

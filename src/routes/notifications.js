@@ -3,6 +3,7 @@ const express = require('express');
 const database = require('../utils/database');
 const { requireAuth } = require('../middleware/authMiddleware');
 const { getTenantMaxLeads } = require('../utils/plans');
+const { AI_BLOCK, AI_BLOCK_REASONS } = require('../utils/aiQuota');
 const router = express.Router();
 
 const DAILY_AI_LIMITS = {
@@ -12,6 +13,16 @@ const DAILY_AI_LIMITS = {
   growth: 1500,
   pro: 3000,
   enterprise: 6000,
+};
+
+const AI_BLOCK_LABELS = {
+  [AI_BLOCK.LIMIT_OR_INACTIVE]: 'A reserva de IA foi recusada por limite de uso ou plano inativo.',
+  [AI_BLOCK.CONTROL_UNAVAILABLE]: 'O controle de uso de IA estava indisponível.',
+  [AI_BLOCK.GLOBAL_PAUSE]: 'A IA estava pausada na plataforma.',
+  [AI_BLOCK.TENANT_AI_INACTIVE]: 'A IA estava desativada nesta empresa.',
+  [AI_BLOCK.TRIAL_EXPIRED]: 'O período de teste estava encerrado.',
+  [AI_BLOCK.TENANT_PAUSED]: 'A assinatura estava pausada.',
+  [AI_BLOCK.TENANT_CANCELLED]: 'A assinatura estava cancelada.',
 };
 
 function resolveDailyAiLimit(tenant) {
@@ -171,11 +182,14 @@ router.get('/', requireAuth, async (req, res) => {
     if (tenantId) {
       try {
         const todayUtc = new Date().toISOString().slice(0, 10);
-        const [tenantRes, leadsCountRes, aiUsageRes, metaErrRes] = await Promise.all([
+        const [tenantRes, leadsCountRes, aiUsageRes, metaErrRes, aiBlockRes] = await Promise.all([
           db.from('tenants').select('id, status, plan, max_leads, trial_ends_at, subscription_status').eq('id', tenantId).maybeSingle(),
           db.from('users_whatsapp').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId),
           db.from('ai_usage').select('calls').eq('tenant_id', tenantId).eq('day', todayUtc).maybeSingle(),
           db.from('whatsapp_message_processing').select('id, last_error').eq('tenant_id', tenantId).eq('status', 'failed').order('updated_at', { ascending: false }).limit(5),
+          db.from('whatsapp_message_processing').select('id, patient_id, last_error, updated_at')
+            .eq('tenant_id', tenantId).eq('status', 'failed').in('last_error', AI_BLOCK_REASONS)
+            .order('updated_at', { ascending: false }).limit(20),
         ]);
         const tenantRow = tenantRes?.data || null;
         const leadsCount = typeof leadsCountRes?.count === 'number'
@@ -184,6 +198,23 @@ router.get('/', requireAuth, async (req, res) => {
         const aiCallsToday = Number(aiUsageRes?.data?.calls || 0);
         const metaAuthError = Array.isArray(metaErrRes?.data) && metaErrRes.data.some(r => /meta_auth_error/i.test(String(r.last_error || '')));
         operationalAlerts = buildOperationalAlerts({ tenant: tenantRow, aiCallsToday, leadsCount, metaAuthError });
+        const seenContacts = new Set();
+        const cutoff = Date.now() - 30 * 86400000;
+        for (const row of aiBlockRes.data || []) {
+          const reason = AI_BLOCK_LABELS[row.last_error];
+          if (!reason || !row.patient_id || !(Date.parse(row.updated_at) >= cutoff) || seenContacts.has(row.patient_id)) continue;
+          seenContacts.add(row.patient_id);
+          operationalAlerts.push({
+            id: `alert:ai_block:${row.id}`,
+            type: 'quotaAlert',
+            severity: 'critical',
+            title: 'Mensagem sem resposta automática',
+            text: `${reason} Abra a conversa para verificar se o contato precisa de atendimento.`,
+            created_at: row.updated_at,
+            patient_id: row.patient_id,
+            href: `/painel/chat?patientId=${encodeURIComponent(row.patient_id)}`,
+          });
+        }
       } catch (_) {
         operationalAlerts = [];
       }

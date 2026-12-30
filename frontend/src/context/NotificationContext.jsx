@@ -32,9 +32,14 @@ function ScopedNotifications({ scope, children }) {
     if (!scope) return;
     let active = true;
     let pending = false;
+    let refreshRequested = false;
     let eventTimer;
     async function refresh() {
-      if (pending || !active) return;
+      if (!active) return;
+      if (pending) {
+        refreshRequested = true;
+        return;
+      }
       pending = true;
       try {
         const response = await apiFetch('/api/notifications');
@@ -54,6 +59,10 @@ function ScopedNotifications({ scope, children }) {
       } finally {
         pending = false;
         if (active) setLoading(false);
+        if (refreshRequested && active) {
+          refreshRequested = false;
+          void refresh();
+        }
       }
     }
     refresh();
@@ -64,6 +73,8 @@ function ScopedNotifications({ scope, children }) {
     const onEvent = () => { clearTimeout(eventTimer); eventTimer = setTimeout(refresh, 500); };
     stream.addEventListener('new_message', onEvent);
     stream.addEventListener('patient_updated', onEvent);
+    stream.addEventListener('ai_quota_reached', onEvent);
+    stream.addEventListener('whatsapp_token_expired', onEvent);
     return () => {
       active = false;
       clearInterval(timer);
@@ -80,7 +91,7 @@ function ScopedNotifications({ scope, children }) {
   }, [scope, saved]);
 
   const notifications = useMemo(() => {
-    const list = items.filter(item => saved.preferences[item.type]);
+    const list = items.filter(item => saved.preferences[Object.hasOwn(defaults, item.type) ? item.type : "alerts"]);
     if (error && saved.preferences.alerts) list.unshift({ id: 'system:notification-feed', type: 'alerts', title: 'Falha ao atualizar notificações', text: error, created_at: failureAt });
     return list.map(item => ({ ...item, read: saved.readIds.includes(item.id) }));
   }, [items, saved, error, failureAt]);
