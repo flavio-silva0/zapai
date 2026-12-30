@@ -358,7 +358,13 @@ function extractAiTextFromProviderResponse(result) {
   if (typeof result === "string") return result;
 
   const responseText = result?.response?.text;
-  if (typeof responseText === "function") return responseText.call(result.response);
+  if (typeof responseText === "function") {
+    try {
+      return responseText.call(result.response);
+    } catch (error) {
+      throw sanitizeGeminiError(error);
+    }
+  }
   if (typeof responseText === "string") return responseText;
 
   if (typeof result?.output_text === "string") return result.output_text;
@@ -392,6 +398,7 @@ function resolveGeminiModel(model, fallbackDefault = "gemini-3.5-flash-lite") {
 
 function isRetryableAIError(err) {
   if (!err || err.quota) return false;
+  if (typeof err.retryable === "boolean") return err.retryable;
   const status = err?.status || err?.statusCode || err?.code;
   if ([400, 401, 403, 413, 422, "400", "401", "403", "413", "422"].includes(status)) {
     return false;
@@ -412,6 +419,15 @@ function isRetryableAIError(err) {
   );
 }
 
+function sanitizeGeminiError(error) {
+  const status = Number(error?.status || error?.statusCode);
+  return Object.assign(new Error("Falha na solicitação ao Gemini."), {
+    name: "GeminiRequestError",
+    statusCode: Number.isInteger(status) && status >= 400 && status < 600 ? status : 502,
+    retryable: isRetryableAIError(error),
+  });
+}
+
 module.exports = {
   DEFAULT_AI_FALLBACK,
   SAFE_ERROR_FALLBACK,
@@ -424,5 +440,6 @@ module.exports = {
   resolveGeminiModel,
   sanitizeAiMessage,
   sanitizeAiMessageWithReport,
+  sanitizeGeminiError,
   validateAiMessage,
 };

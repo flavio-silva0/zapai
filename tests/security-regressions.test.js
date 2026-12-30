@@ -6,10 +6,12 @@ Object.assign(process.env, {
   DELAY_ENTRE_MENSAGENS_MIN_MS: '0', DELAY_ENTRE_MENSAGENS_MAX_MS: '0',
 });
 const assert = require('node:assert/strict');
+const axios = require('axios');
 const db = require('../src/mocks/supabaseMock');
 const { criarToken, credentialVersion, validateSession } = require('../src/middleware/authMiddleware');
 const { quotaModel } = require('../src/utils/aiQuota');
-const { app } = require('../src/index');
+const { extractAiTextFromProviderResponse, isRetryableAIError } = require('../src/utils/aiMessageSafety');
+const { app, enviarMensagemMeta } = require('../src/index');
 
 (async () => {
   const { data: user } = await db.from('users').select('*').eq('id', 1).single();
@@ -70,7 +72,42 @@ const { app } = require('../src/index');
     await assert.rejects(chat.sendMessage('x'), { statusCode: 413 });
     assert.equal(calls, 4);
     assert.equal(reservations, 4, 'oversized chat must be rejected before reserving quota');
+    const rejected = quotaModel({
+      getGenerativeModel: () => ({
+        generateContent: async () => { throw Object.assign(new Error('quota feedback with synthetic secret'), { status: 429 }); },
+      }),
+    }, 1, {});
+    await assert.rejects(rejected.generateContent('x'), error => {
+      assert.equal(error.statusCode, 429);
+      assert.equal(isRetryableAIError(error), true);
+      assert.equal(error.message, 'Falha na solicitação ao Gemini.');
+      assert.equal(error.cause, undefined);
+      return true;
+    });
+    assert.throws(() => extractAiTextFromProviderResponse({
+      response: { text: () => { throw new Error('block feedback with synthetic secret'); } },
+    }), error => {
+      assert.equal(isRetryableAIError(error), false);
+      assert.equal(error.message, 'Falha na solicitação ao Gemini.');
+      return true;
+    });
   } finally { db.rpc = rpc; }
+
+  const originalPost = axios.post;
+  try {
+    process.env.TEST_MODE = 'false';
+    axios.post = async () => {
+      throw Object.assign(new Error('upstream request contained synthetic token'), {
+        response: { status: 401, data: { error: { code: 190, message: 'upstream echoed the synthetic token' } } },
+      });
+    };
+    await assert.rejects(enviarMensagemMeta('5511955555555', 'Teste', {
+      phone_number_id: 'TEST_PHONE_ID', wa_access_token: 'synthetic-token',
+    }), { code: 'META_AUTH_ERROR', message: 'Token Meta inválido ou expirado.' });
+  } finally {
+    axios.post = originalPost;
+    process.env.TEST_MODE = 'true';
+  }
 
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));

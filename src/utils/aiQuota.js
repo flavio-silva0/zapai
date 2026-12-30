@@ -1,6 +1,7 @@
 "use strict";
 const { AsyncLocalStorage } = require('node:async_hooks');
 const database = require('./database');
+const { sanitizeGeminiError } = require('./aiMessageSafety');
 const context = new AsyncLocalStorage();
 
 const AI_BLOCK = Object.freeze({
@@ -67,7 +68,11 @@ function quotaModel(client, tenantId, options) {
               throw Object.assign(new Error('Conteúdo excede o limite de entrada da IA.'), { statusCode: 413 });
             }
             await reserve(typeof tenantId === 'function' ? tenantId() : tenantId);
-            return value.call(object, input, ...requestOptions);
+            try {
+              return await value.call(object, input, ...requestOptions);
+            } catch (error) {
+              throw sanitizeGeminiError(error);
+            }
           };
         }
         return value.bind(object);

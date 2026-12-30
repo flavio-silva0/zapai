@@ -816,7 +816,7 @@ Regras:
 
     const abstractor = quotaModel(genAI, patient.tenant_id, { model: resolveGeminiModel(process.env.GEMINI_MODEL, "gemini-3.5-flash-lite") });
     const result = await abstractor.generateContent(promptMemoria);
-    let textResult = result.response.text().trim();
+    let textResult = extractAiTextFromProviderResponse(result).trim();
     // Limpeza de blocos de código se vierem acidentalmente
     textResult = textResult.replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "").trim();
 
@@ -1436,10 +1436,13 @@ app.post(
       message: "Conexão com a API Oficial da Meta validada com sucesso!",
     });
   } catch (err) {
-    const metaErr = err.response?.data?.error?.message || err.message;
+    console.warn("[META API] Falha no teste de conexão", {
+      status: err.response?.status,
+      code: Number(err.response?.data?.error?.code) || undefined,
+    });
     return res.status(422).json({
       ok: false,
-      error: `A Meta recusou as credenciais informadas: ${metaErr}`,
+      error: "Não foi possível validar a conexão com a Meta. Verifique o ID do número e o token configurados.",
     });
   }
 });
@@ -1767,7 +1770,7 @@ Retorne ESTRITAMENTE um objeto JSON válido (sem markdown, sem tags, sem crases)
         generationConfig: { responseMimeType: "application/json", maxOutputTokens: 2048, temperature: 0.3 },
       });
       const resp = await model.generateContent(systemPrompt);
-      const textRaw = resp.response.text().trim().replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "").trim();
+      const textRaw = extractAiTextFromProviderResponse(resp).trim().replace(/^```[a-z]*\n?/, "").replace(/\n?```$/, "").trim();
       insightData = JSON.parse(textRaw);
     }
     insightData = normalizeAiInsights(insightData);
@@ -2007,16 +2010,15 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant) {
       const status = error?.response?.status;
       const metaErrObj = error?.response?.data?.error || {};
       const metaCode = metaErrObj.code;
-      const metaMessage = metaErrObj.message || error.message;
       const isRetryable = isRetryableMetaError(error);
 
-      console.warn(`⚠️ [META API] Tentativa ${tentativa}/${MAX_TENTATIVAS_META} falhou para ${maskPhone(telefoneDestino)}: ${metaMessage}`);
+      console.warn("[META API] Falha no envio", { tentativa, status, code: Number(metaCode) || undefined });
 
       if (status === 401 || metaCode === 190) {
         if (tenant.id) {
           emitirEvento("whatsapp_token_expired", { tenantId: tenant.id, error: "Token Meta inválido ou expirado." }, tenant.id);
         }
-        throw Object.assign(new Error(`Token Meta inválido ou expirado: ${metaMessage}`), {
+        throw Object.assign(new Error("Token Meta inválido ou expirado."), {
           code: "META_AUTH_ERROR",
           statusCode: 422,
         });
@@ -2036,8 +2038,7 @@ async function enviarMensagemMeta(telefoneDestino, texto, tenant) {
         continue;
       }
 
-      console.error(`❌ [META API] ${tenant.nome || tenant.id}: erro crítico ao enviar para ${maskPhone(telefoneDestino)} -> ${metaMessage}`);
-      throw new Error(`Erro ao enviar mensagem Meta: ${metaMessage}`);
+      throw new Error("Erro ao enviar mensagem pela Meta.");
     }
   }
 
@@ -2277,18 +2278,17 @@ async function baixarMidiaMeta(mediaId, tenant) {
     } catch (error) {
       const status = error.response?.status;
       const metaCode = error.response?.data?.error?.code;
-      const errorMsg = error.response?.data?.error?.message || error.message;
       if (status === 401 || metaCode === 190) {
         if (tenant?.id) {
           emitirEvento("whatsapp_token_expired", { tenantId: tenant.id, error: "Token Meta inválido ou expirado." }, tenant.id);
         }
-        return { error: "meta_auth_error", message: errorMsg };
+        return { error: "meta_auth_error" };
       }
       if (isRetryableMetaError(error) && tentativa < 3) {
         await sleep(BACKOFF_BASE_META_MS * Math.pow(2, tentativa - 1));
         continue;
       }
-      console.error(`❌ [META API] Erro ao baixar mídia ${mediaId} [Status ${status}]:`, errorMsg);
+      console.error("[META API] Falha no download de mídia", { status, code: Number(metaCode) || undefined });
       return null;
     }
   }
@@ -2364,10 +2364,10 @@ app.post(
           if (st.id && st.status) {
             console.log(`ℹ️ [WEBHOOK] Status de entrega Meta: ${st.id} -> ${st.status}`);
             if (st.status === "failed") {
-              const errMsg = st.errors?.[0]?.title || st.errors?.[0]?.message || "delivery_failed";
+              const code = Number(st.errors?.[0]?.code);
               supabase
                 .from("whatsapp_message_processing")
-                .update({ last_error: `delivery_failed: ${String(errMsg).slice(0, 180)}` })
+                .update({ last_error: Number.isInteger(code) ? `delivery_failed:${code}` : "delivery_failed" })
                 .eq("whatsapp_message_id", st.id)
                 .then(() => {})
                 .catch(() => {});
@@ -2700,7 +2700,7 @@ async function processIncomingMessage(change, paramMsg) {
     let rawUserText = "";
     let inlineData = null;
     let mediaKey = null;
-    let mediaAuthError = null;
+    let mediaAuthError = false;
     let mediaTooLarge = false;
     let isNonConversational = false;
 
@@ -2713,7 +2713,7 @@ async function processIncomingMessage(change, paramMsg) {
       textoParaGemini = "O usuário te enviou este áudio. Transcreva ou ouça-o com atenção e responda de forma natural, sem dizer explicitamente que está lendo um áudio, apenas aja como uma pessoa normal conversando.";
       mediaKey = paramMsg.audio?.id || messageId;
       const media = await baixarMidiaMeta(paramMsg.audio?.id, tenant);
-      if (media?.error === "meta_auth_error") mediaAuthError = media.message;
+      if (media?.error === "meta_auth_error") mediaAuthError = true;
       else if (media?.error === "too_large") mediaTooLarge = true;
       else if (media) inlineData = media;
     } else if (paramMsg.type === "image") {
@@ -2723,7 +2723,7 @@ async function processIncomingMessage(change, paramMsg) {
       rawUserText = paramMsg.image?.caption || "";
       mediaKey = paramMsg.image?.id || messageId;
       const media = await baixarMidiaMeta(paramMsg.image?.id, tenant);
-      if (media?.error === "meta_auth_error") mediaAuthError = media.message;
+      if (media?.error === "meta_auth_error") mediaAuthError = true;
       else if (media?.error === "too_large") mediaTooLarge = true;
       else if (media) inlineData = media;
     } else if (paramMsg.type === "document") {
@@ -2737,7 +2737,7 @@ async function processIncomingMessage(change, paramMsg) {
       if (["application/pdf", "text/plain", "text/csv"].includes(mime) && doc.id) {
         const media = await baixarMidiaMeta(doc.id, tenant);
         if (media?.error === "meta_auth_error") {
-          mediaAuthError = media.message;
+          mediaAuthError = true;
         } else if (media?.error === "too_large") {
           mediaTooLarge = true;
         } else if (media) {
@@ -2801,7 +2801,7 @@ async function processIncomingMessage(change, paramMsg) {
     }
 
     if (mediaAuthError) {
-      updateIncomingMessageStatus(messageId, "failed", { patientId: patient.id, reason: `meta_auth_error: ${mediaAuthError}` });
+      updateIncomingMessageStatus(messageId, "failed", { patientId: patient.id, reason: "meta_auth_error" });
       return;
     }
 

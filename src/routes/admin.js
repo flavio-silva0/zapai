@@ -12,6 +12,7 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
 const { requireAuth, requireSuperAdmin, forbidViewer, requireRole } = require("../middleware/authMiddleware");
 const { rateLimit } = require("../middleware/requestProtection");
 const {
+  extractAiTextFromProviderResponse,
   isRetryableAIError,
   limitText,
   normalizeWhitespace,
@@ -228,7 +229,7 @@ function tenantRateKey(req) {
 }
 
 function extractGeminiText(result) {
-  const text = result?.response?.text?.();
+  const text = extractAiTextFromProviderResponse(result);
   if (!text || !text.trim()) throw new Error("A IA retornou uma resposta vazia.");
   return text.trim();
 }

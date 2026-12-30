@@ -16,6 +16,7 @@ require("dotenv").config({ path: path.resolve(__dirname, "..", ".env") });
 
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const { createClient } = require("@supabase/supabase-js");
+const { sanitizeGeminiError } = require("../src/utils/aiMessageSafety");
 
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 768);
@@ -37,7 +38,7 @@ async function embedText(model, text) {
   const result = await model.embedContent({
     content: { role: "user", parts: [{ text: cleanText }] },
     outputDimensionality: EMBEDDING_DIMENSIONS,
-  });
+  }).catch(error => { throw sanitizeGeminiError(error); });
 
   const values = result?.embedding?.values;
   if (!Array.isArray(values) || values.length !== EMBEDDING_DIMENSIONS) {
@@ -66,7 +67,7 @@ async function main() {
     .order("created_at", { ascending: true });
 
   if (fetchError) {
-    throw new Error(`Falha ao listar knowledge_base: ${fetchError.message}`);
+    throw new Error("Falha ao listar knowledge_base.");
   }
 
   const list = rows || [];
@@ -87,7 +88,7 @@ async function main() {
       .eq("tenant_id", row.tenant_id);
 
     if (updateError) {
-      throw new Error(`Falha ao atualizar embedding do registro ${row.id}: ${updateError.message}`);
+      throw new Error(`Falha ao atualizar embedding do registro ${row.id}.`);
     }
     updated += 1;
   }
@@ -102,7 +103,7 @@ async function main() {
   });
 
   if (rpcError) {
-    throw new Error(`Falha na validação match_knowledge: ${rpcError.message}`);
+    throw new Error("Falha na validação match_knowledge.");
   }
 
   const topSimilarity = Array.isArray(matches) && matches.length > 0 ? matches[0].similarity : null;
