@@ -12,6 +12,7 @@ for (const file of [
   'notifications.test.js',
   'contact-insights.test.js',
   'ai-quota-postgres.test.js',
+  'whatsapp-queue-postgres.test.js',
   'billing-and-leads.test.js',
   'admin-routes.test.js',
   'auth-routes.test.js',
